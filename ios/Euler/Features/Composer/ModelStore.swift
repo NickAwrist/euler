@@ -13,22 +13,36 @@ final class ModelStore {
 
     @ObservationIgnored private let client: any Euler_V1_ModelServiceClientInterface
     @ObservationIgnored private let thinkingKey: String
+    @ObservationIgnored private let cache: DiskCache?
+    @ObservationIgnored private var loading: Task<Void, Never>?
 
-    init(client: any Euler_V1_ModelServiceClientInterface, userID: String) {
+    init(client: any Euler_V1_ModelServiceClientInterface, userID: String, cache: DiskCache? = nil) {
         self.client = client
+        self.cache = cache
         thinkingKey = "EulerThinking.\(userID)"
         thinking = UserDefaults.standard.dictionary(forKey: thinkingKey) as? [String: String] ?? [:]
+        if let cached = cache?.load(Euler_V1_ListModelsResponse.self, named: "models") {
+            models = cached.models
+        }
     }
 
+    /// Refreshes the catalog from the server; overlapping calls share one request.
     func load() async {
-        do {
-            let response = try await client.listModels(request: .init(), headers: [:]).value()
-            models = response.models
-            error = nil
-        } catch {
-            self.error = error.displayMessage
+        if let loading { return await loading.value }
+        let task = Task {
+            do {
+                let response = try await client.listModels(request: .init(), headers: [:]).value()
+                models = response.models
+                error = nil
+                cache?.save(response, named: "models")
+            } catch {
+                self.error = error.displayMessage
+            }
+            loaded = true
         }
-        loaded = true
+        loading = task
+        await task.value
+        loading = nil
     }
 
     func model(_ id: String) -> Euler_V1_Model? {
@@ -51,6 +65,9 @@ final class ModelStore {
         if let index { models[index].favorite = favorite }
         do {
             _ = try await client.setFavorite(request: request, headers: [:]).value()
+            var cached = Euler_V1_ListModelsResponse()
+            cached.models = models
+            cache?.save(cached, named: "models")
         } catch {
             if let index, models.indices.contains(index), models[index].id == model.id { models[index].favorite = !favorite }
             throw error

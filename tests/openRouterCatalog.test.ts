@@ -291,4 +291,37 @@ describe("OpenRouter catalog", () => {
     applyPublisherSubscriptions(models);
     expect(listOpenRouterModels()).toHaveLength(2);
   });
+  test("allowStale returns an expired snapshot immediately and refreshes in the background", async () => {
+    let time = 1000;
+    let calls = 0;
+    const pending = deferred<Response>();
+    const catalog = new OpenRouterCatalog(
+      async () => {
+        calls++;
+        return calls === 1 ? Response.json(payload) : pending.promise;
+      },
+      () => time,
+    );
+    await getCatalogPreferences(false, false, catalog);
+    expect(calls).toBe(1);
+    time += 2 * 60 * 60 * 1000;
+    const stale = await getCatalogPreferences(
+      false,
+      false,
+      catalog,
+      "openrouter",
+      true,
+    );
+    expect(stale.status).toBe("stale");
+    expect(stale.models).toHaveLength(1);
+    expect(calls).toBe(2);
+    pending.resolve(
+      Response.json({
+        data: [remoteModel, { ...remoteModel, id: "openai/new", created: 201 }],
+      }),
+    );
+    await Bun.sleep(10);
+    expect(catalog.peek().status).toBe("fresh");
+    expect(catalog.peek().models).toHaveLength(2);
+  });
 });

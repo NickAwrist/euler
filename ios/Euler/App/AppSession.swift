@@ -31,11 +31,12 @@ final class AppSession {
     }
 
     init(identity: Identity) {
+        let cache = DiskCache(identity: identity)
         backend = Backend(baseURL: identity.serverURL, userID: identity.userID)
         events = EventStream(client: backend.events)
         sessions = SessionStore(client: backend.sessions)
-        models = ModelStore(client: backend.models, userID: identity.userID)
-        preferences = PreferenceStore(client: backend.preferences)
+        models = ModelStore(client: backend.models, userID: identity.userID, cache: cache)
+        preferences = PreferenceStore(client: backend.preferences, cache: cache)
         features = FeatureStore(client: backend.features)
         completions = CompletionSources(backend: backend)
         SharedSettings.setServerURL(identity.serverURL)

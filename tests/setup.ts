@@ -2,7 +2,12 @@ import "./env-setup";
 import { afterEach, beforeEach } from "bun:test";
 import { resetDbConnection } from "../src/db";
 import { resetImageModelCaches } from "../src/imageGen/index";
-import { vercelGatewayCatalog } from "../src/models/openRouterModels";
+import { resetChatGptModelCache } from "../src/models/chatgpt";
+import { invalidateOllamaClientCache } from "../src/models/ollamaClient";
+import {
+  openRouterCatalog,
+  vercelGatewayCatalog,
+} from "../src/models/openRouterModels";
 import {
   handleOpenRouterRequest,
   resetOpenRouterScenario,
@@ -269,6 +274,9 @@ beforeEach(() => {
   resetDbConnection();
   resetOpenRouterScenario();
   resetImageModelCaches();
+  resetChatGptModelCache();
+  invalidateOllamaClientCache();
+  openRouterCatalog.reset();
   vercelGatewayCatalog.reset();
 });
 
@@ -276,5 +284,8 @@ afterEach(() => {
   resetDbConnection();
   resetOpenRouterScenario();
   resetImageModelCaches();
+  resetChatGptModelCache();
+  invalidateOllamaClientCache();
+  openRouterCatalog.reset();
   vercelGatewayCatalog.reset();
 });

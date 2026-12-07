@@ -25,14 +25,30 @@ export async function getCatalogPreferences(
   cachedOnly = false,
   service?: GatewayCatalog,
   provider: CatalogProvider = "openrouter",
+  allowStale = false,
 ) {
   const target = service ?? catalogForProvider(provider);
-  const catalog = cachedOnly ? target.peek() : await target.get(force);
-  if (!cachedOnly && catalog.status === "fresh" && catalog.models) {
-    refreshRegistryMetadata(catalog.models, provider);
-    applyPublisherSubscriptions(catalog.models, provider);
+  const sync = (catalog: CatalogResult) => {
+    if (catalog.status === "fresh" && catalog.models) {
+      refreshRegistryMetadata(catalog.models, provider);
+      applyPublisherSubscriptions(catalog.models, provider);
+    }
+    return catalog;
+  };
+  if (cachedOnly) return target.peek();
+  if (!force && allowStale) {
+    const peeked = target.peek();
+    if (peeked.models !== null) {
+      if (peeked.status === "stale") {
+        void target
+          .get(false)
+          .then(sync)
+          .catch(() => {});
+      }
+      return peeked;
+    }
   }
-  return catalog;
+  return sync(await target.get(force));
 }
 export function publisherModels(
   catalog: CatalogResult,
