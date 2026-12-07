@@ -402,7 +402,10 @@ describe("OpenRouter API integration", () => {
   });
 
   test("listModels queries Ollama, gateways, and ChatGPT in parallel and reuses warm caches", async () => {
+    const { rmSync } = await import("node:fs");
+    const { join } = await import("node:path");
     const { saveChatGptCredential } = await import("../../src/db/chatgpt");
+    const { DATA_ROOT } = await import("../../src/db/constants");
     const { invalidateOllamaClientCache } = await import(
       "../../src/models/ollamaClient"
     );
@@ -519,6 +522,9 @@ describe("OpenRouter API integration", () => {
     } finally {
       releaseBarrier();
       globalThis.fetch = baseFetch;
+      rmSync(join(DATA_ROOT, "chatgpt", `${TEST_USER_ID}.json`), {
+        force: true,
+      });
     }
   });
 });
