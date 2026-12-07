@@ -8,6 +8,7 @@ import {
   openRouterCatalog,
   vercelGatewayCatalog,
 } from "../src/models/openRouterModels";
+import { resetCatalogSyncState } from "../src/models/openRouterPreferences";
 import {
   handleOpenRouterRequest,
   resetOpenRouterScenario,
@@ -276,6 +277,7 @@ beforeEach(() => {
   resetImageModelCaches();
   resetChatGptModelCache();
   invalidateOllamaClientCache();
+  resetCatalogSyncState();
   openRouterCatalog.reset();
   vercelGatewayCatalog.reset();
 });
@@ -286,6 +288,7 @@ afterEach(() => {
   resetImageModelCaches();
   resetChatGptModelCache();
   invalidateOllamaClientCache();
+  resetCatalogSyncState();
   openRouterCatalog.reset();
   vercelGatewayCatalog.reset();
 });

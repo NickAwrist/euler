@@ -356,6 +356,17 @@ test("ChatGPT catalog caches per owner, serves stale while revalidating, and cle
     "gpt-v3",
   );
   expect(calls).toBe(3);
+
+  // Failed background revalidation evicts the stale cache so the next call surfaces the error.
+  mockFetch(async () => new Response(null, { status: 401 }));
+  now += 6 * 60 * 1000;
+  expect((await chatGptModels(owner, { now: () => now }))[0]?.slug).toBe(
+    "gpt-v3",
+  );
+  await Bun.sleep(10);
+  await expect(chatGptModels(owner, { now: () => now })).rejects.toThrow(
+    "ChatGPT models unavailable",
+  );
 });
 
 test("inference uses the selected user's credential and effort and disables storage", async () => {

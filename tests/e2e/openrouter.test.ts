@@ -412,6 +412,16 @@ describe("OpenRouter API integration", () => {
     let ollamaTags = 0;
     let openrouterFetches = 0;
     let chatgptFetches = 0;
+    let arrived = 0;
+    let releaseBarrier!: () => void;
+    const allArrived = new Promise<void>((resolve) => {
+      releaseBarrier = resolve;
+    });
+    const markArrived = () => {
+      arrived++;
+      if (arrived === 3) releaseBarrier();
+      return allArrived;
+    };
     const baseFetch = globalThis.fetch;
     globalThis.fetch = Object.assign(
       async (input: string | URL | Request, init?: RequestInit) => {
@@ -423,17 +433,17 @@ describe("OpenRouter API integration", () => {
               : input.url;
         if (url.endsWith("/api/tags")) {
           ollamaTags++;
-          await Bun.sleep(60);
+          await markArrived();
           return baseFetch(input, init);
         }
         if (url === "https://openrouter.ai/api/v1/models") {
           openrouterFetches++;
-          await Bun.sleep(60);
+          await markArrived();
           return baseFetch(input, init);
         }
         if (url === "https://api.openai.com/v1/models") {
           chatgptFetches++;
-          await Bun.sleep(60);
+          await markArrived();
           return Response.json({
             models: [
               {
@@ -485,9 +495,9 @@ describe("OpenRouter API integration", () => {
       });
 
       const { models } = rpc();
-      const start = performance.now();
+      // All three providers must reach the barrier concurrently or this stalls.
       const first = await models.listModels({});
-      const coldMs = performance.now() - start;
+      expect(arrived).toBe(3);
       expect(
         first.models.some((m) => m.provider === ModelProvider.OLLAMA),
       ).toBe(true);
@@ -497,8 +507,6 @@ describe("OpenRouter API integration", () => {
       expect(
         first.models.some((m) => m.provider === ModelProvider.CHATGPT),
       ).toBe(true);
-      // Sequential execution would take >= 180 ms (3 * 60 ms).
-      expect(coldMs).toBeLessThan(165);
       expect([ollamaTags, openrouterFetches, chatgptFetches]).toEqual([
         1, 1, 1,
       ]);
@@ -509,6 +517,7 @@ describe("OpenRouter API integration", () => {
         1, 1, 1,
       ]);
     } finally {
+      releaseBarrier();
       globalThis.fetch = baseFetch;
     }
   });

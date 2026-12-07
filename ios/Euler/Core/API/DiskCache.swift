@@ -11,13 +11,10 @@ nonisolated struct DiskCache: Sendable {
         self.directory = directory
     }
 
-    init?(identity: Identity) {
-        guard let root = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
-            return nil
-        }
+    init(identity: Identity) {
         let key = "\(identity.serverURL.absoluteString)\n\(identity.userID.lowercased())"
         let digest = SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
-        directory = root.appending(path: "Euler", directoryHint: .isDirectory)
+        directory = URL.cachesDirectory.appending(path: "Euler", directoryHint: .isDirectory)
             .appending(path: digest, directoryHint: .isDirectory)
     }
 

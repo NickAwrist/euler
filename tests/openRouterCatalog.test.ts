@@ -324,4 +324,19 @@ describe("OpenRouter catalog", () => {
     expect(catalog.peek().status).toBe("fresh");
     expect(catalog.peek().models).toHaveLength(2);
   });
+  test("allowStale syncs subscriptions when another caller refreshed the catalog directly", async () => {
+    const catalog = new OpenRouterCatalog(async () =>
+      Response.json({
+        data: [remoteModel, { ...remoteModel, id: "openai/new", created: 201 }],
+      }),
+    );
+    setPublisherSubscription("openai", true, 200);
+    // Simulate priceLlmUsage calling catalog.get() directly without getCatalogPreferences.
+    await catalog.get();
+    expect(listOpenRouterModels()).toEqual([]);
+    await getCatalogPreferences(false, false, catalog, "openrouter", true);
+    expect(
+      listOpenRouterModels().map((model) => [model.route, model.enabled]),
+    ).toEqual([["openai/new", 1]]);
+  });
 });

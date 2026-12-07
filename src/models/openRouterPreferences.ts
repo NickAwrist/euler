@@ -20,6 +20,12 @@ import {
 } from "./openRouterModels";
 import { publisherName } from "./openRouterPublishers";
 
+let syncedFetchAt = new WeakMap<GatewayCatalog, number>();
+
+export function resetCatalogSyncState(): void {
+  syncedFetchAt = new WeakMap();
+}
+
 export async function getCatalogPreferences(
   force = false,
   cachedOnly = false,
@@ -32,6 +38,9 @@ export async function getCatalogPreferences(
     if (catalog.status === "fresh" && catalog.models) {
       refreshRegistryMetadata(catalog.models, provider);
       applyPublisherSubscriptions(catalog.models, provider);
+      if (catalog.lastSuccessfulFetchAt !== null) {
+        syncedFetchAt.set(target, catalog.lastSuccessfulFetchAt);
+      }
     }
     return catalog;
   };
@@ -39,6 +48,15 @@ export async function getCatalogPreferences(
   if (!force && allowStale) {
     const peeked = target.peek();
     if (peeked.models !== null) {
+      if (peeked.status === "fresh") {
+        if (
+          peeked.lastSuccessfulFetchAt === null ||
+          syncedFetchAt.get(target) !== peeked.lastSuccessfulFetchAt
+        ) {
+          return sync(peeked);
+        }
+        return peeked;
+      }
       if (peeked.status === "stale") {
         void target
           .get(false)

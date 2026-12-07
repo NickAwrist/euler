@@ -15,6 +15,7 @@ import {
   chatGptReasoningEffortSchema,
 } from "../schemas/chatgpt";
 import type { ModelReasoning } from "./modelCapabilities";
+import { KeyedTtlCache } from "./ttlCache";
 
 const issuer = "https://auth.openai.com";
 const resource = "https://api.openai.com/v1";
@@ -45,21 +46,18 @@ export type ChatGptModel = {
   visibility: string;
   reasoning: ModelReasoning | null;
 };
-const modelCache = new Map<
-  string,
-  { models: readonly ChatGptModel[]; fetchedAt: number }
->();
-const modelInFlight = new Map<string, Promise<readonly ChatGptModel[]>>();
+const modelCache = new KeyedTtlCache<readonly ChatGptModel[]>(
+  MODELS_TTL_MS,
+  true,
+);
 const random = () => randomBytes(32).toString("base64url");
 
 export function resetChatGptModelCache(owner?: string): void {
   if (owner) {
     modelCache.delete(owner);
-    modelInFlight.delete(owner);
     return;
   }
   modelCache.clear();
-  modelInFlight.clear();
 }
 export function chatGptStatus(owner: string) {
   const credential = readChatGptCredential(owner);
@@ -281,77 +279,62 @@ const catalogSchema = z.object({
     }),
   ),
 });
-async function fetchChatGptModels(
-  owner: string,
-  now: () => number,
-): Promise<readonly ChatGptModel[]> {
-  const existing = modelInFlight.get(owner);
-  if (existing) return existing;
-  const promise = (async () => {
-    const accessToken = await chatGptAccessToken(owner);
-    const subject = readChatGptCredential(owner)?.subject;
-    const response = await fetch(`${resource}/models`, {
-      headers: { Authorization: `Bearer ${accessToken}` },
-      signal: AbortSignal.timeout(15_000),
-    });
-    if (!response.ok)
-      throw new Error(
-        "ChatGPT models unavailable. Check your connection in Settings.",
-      );
-    const models: ChatGptModel[] = catalogSchema
-      .parse(await response.json())
-      .models.filter((model) => model.visibility === "list")
-      .map(
-        ({ default_reasoning_level, supported_reasoning_levels, ...model }) => {
-          // Catalog presets such as "ultra" are not Responses API effort values.
-          const supportedEfforts = (supported_reasoning_levels ?? [])
-            .map((level) => level.effort)
-            .filter(
-              (effort) =>
-                chatGptReasoningEffortSchema.safeParse(effort).success,
-            );
-          const defaultEffort = supportedEfforts.find(
-            (effort) => effort === default_reasoning_level,
-          );
-          const reasoning: ModelReasoning | null = supportedEfforts.length
-            ? {
-                mandatory: !supportedEfforts.includes("none"),
-                defaultEnabled: defaultEffort !== "none",
-                supportedEfforts,
-                ...(defaultEffort ? { defaultEffort } : {}),
-              }
-            : null;
-          return { ...model, reasoning };
-        },
-      );
-    if (
-      subject &&
-      readChatGptCredential(owner)?.subject === subject &&
-      chatGptStatus(owner).planEnabled
-    ) {
-      modelCache.set(owner, { models, fetchedAt: now() });
-    }
-    return models;
-  })();
-  modelInFlight.set(owner, promise);
-  try {
-    return await promise;
-  } finally {
-    if (modelInFlight.get(owner) === promise) modelInFlight.delete(owner);
-  }
-}
-
 export async function chatGptModels(
   owner: string,
   options?: { cached?: boolean; now?: () => number },
 ): Promise<readonly ChatGptModel[]> {
-  const now = options?.now ?? Date.now;
-  const entry = modelCache.get(owner);
-  if (entry) {
-    const fresh = now() - entry.fetchedAt < MODELS_TTL_MS;
-    if (fresh || options?.cached) return entry.models;
-    void fetchChatGptModels(owner, now).catch(() => {});
-    return entry.models;
-  }
-  return fetchChatGptModels(owner, now);
+  let subject: string | undefined;
+  return modelCache.get(
+    owner,
+    async () => {
+      const accessToken = await chatGptAccessToken(owner);
+      subject = readChatGptCredential(owner)?.subject;
+      const response = await fetch(`${resource}/models`, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (!response.ok)
+        throw new Error(
+          "ChatGPT models unavailable. Check your connection in Settings.",
+        );
+      return catalogSchema
+        .parse(await response.json())
+        .models.filter((model) => model.visibility === "list")
+        .map(
+          ({
+            default_reasoning_level,
+            supported_reasoning_levels,
+            ...model
+          }) => {
+            // Catalog presets such as "ultra" are not Responses API effort values.
+            const supportedEfforts = (supported_reasoning_levels ?? [])
+              .map((level) => level.effort)
+              .filter(
+                (effort) =>
+                  chatGptReasoningEffortSchema.safeParse(effort).success,
+              );
+            const defaultEffort = supportedEfforts.find(
+              (effort) => effort === default_reasoning_level,
+            );
+            const reasoning: ModelReasoning | null = supportedEfforts.length
+              ? {
+                  mandatory: !supportedEfforts.includes("none"),
+                  defaultEnabled: defaultEffort !== "none",
+                  supportedEfforts,
+                  ...(defaultEffort ? { defaultEffort } : {}),
+                }
+              : null;
+            return { ...model, reasoning };
+          },
+        );
+    },
+    {
+      cached: options?.cached,
+      now: options?.now,
+      canCommit: () =>
+        Boolean(subject) &&
+        readChatGptCredential(owner)?.subject === subject &&
+        chatGptStatus(owner).planEnabled,
+    },
+  );
 }
