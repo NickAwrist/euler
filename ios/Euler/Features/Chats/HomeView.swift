@@ -55,19 +55,28 @@ struct HomeView: View {
                 // Full screen, so the content runs under the bars.
                 .ignoresSafeArea(.container)
                 .accessibilityHidden(drawerOpen)
-                // A drag that starts at the leading edge pulls the drawer out; it runs
-                // beside the content's own gestures, so scrolling and taps are unaffected.
-                .simultaneousGesture(DragGesture(minimumDistance: 12, coordinateSpace: .global)
-                    .onChanged { value in
-                        guard !drawerOpen, value.startLocation.x < 24,
-                              abs(value.translation.width) > abs(value.translation.height) else { return }
-                        if drag == 0 { dismissKeyboard() }
-                        drag = max(0, value.translation.width)
-                    }
-                    .onEnded { value in
-                        guard !drawerOpen, drag > 0 else { return }
-                        settle(open: value.translation.width > width / 3 || value.predictedEndTranslation.width > width / 2)
-                    })
+                // A rightward pan anywhere on the content pulls the drawer out, while
+                // deferring to scrolled horizontal code blocks/tables and text inputs.
+                .background {
+                    DrawerOpenPan(
+                        isEnabled: !drawerOpen && session.settingsPage == nil,
+                        onBegan: { translation in
+                            dismissKeyboard()
+                            drag = max(0, translation)
+                        },
+                        onChanged: { translation in
+                            drag = max(0, translation)
+                        },
+                        onEnded: { translation, velocity in
+                            guard !drawerOpen, drag > 0 else { return }
+                            settle(open: DrawerSwipePolicy.shouldOpen(translation: translation, velocity: velocity, drawerWidth: width))
+                        },
+                        onCancelled: {
+                            guard !drawerOpen, drag > 0 else { return }
+                            settle(open: false)
+                        }
+                    )
+                }
                 .overlay {
                     // Always present, for the same reason: it dims by its opacity alone.
                     Color.black.opacity(0.4 * progress)
@@ -198,4 +207,149 @@ struct HomeView: View {
 @MainActor
 func dismissKeyboard() {
     UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+}
+
+/// Pure geometry and scroll rules for deciding when a content-area pan opens the drawer.
+enum DrawerSwipePolicy {
+    static let horizontalSlopeRatio: CGFloat = 1.5
+    static let openVelocity: CGFloat = 400
+    static let cancelVelocity: CGFloat = -300
+
+    static func hasHorizontalScroll(contentWidth: CGFloat, boundsWidth: CGFloat) -> Bool {
+        contentWidth > boundsWidth + 1
+    }
+
+    static func shouldBegin(
+        translation: CGPoint,
+        velocity: CGPoint,
+        horizontalScrollOffsetX: CGFloat?,
+        horizontalMinOffsetX: CGFloat?
+    ) -> Bool {
+        if let offsetX = horizontalScrollOffsetX, let minOffsetX = horizontalMinOffsetX, offsetX > minOffsetX + 1 {
+            return false
+        }
+        let speed = hypot(velocity.x, velocity.y)
+        let vector = speed >= 40 ? velocity : translation
+        return vector.x > 0 && vector.x > abs(vector.y) * horizontalSlopeRatio
+    }
+
+    static func shouldOpen(translation: CGFloat, velocity: CGFloat, drawerWidth: CGFloat) -> Bool {
+        if velocity > openVelocity { return true }
+        if velocity < cancelVelocity { return false }
+        return translation > drawerWidth / 3
+    }
+}
+
+/// Attaches a UIKit pan recognizer to the window so rightward swipes from anywhere
+/// on the content area open the drawer, while deferring to scrolled horizontal
+/// scroll views, text inputs, and presented sheets or popovers.
+private struct DrawerOpenPan: UIViewRepresentable {
+    var isEnabled: Bool
+    var onBegan: (CGFloat) -> Void
+    var onChanged: (CGFloat) -> Void
+    var onEnded: (CGFloat, CGFloat) -> Void
+    var onCancelled: () -> Void
+
+    func makeUIView(context: Context) -> Watcher {
+        let watcher = Watcher()
+        watcher.isUserInteractionEnabled = false
+        return watcher
+    }
+
+    func updateUIView(_ watcher: Watcher, context: Context) {
+        watcher.isEnabled = isEnabled
+        watcher.onBegan = onBegan
+        watcher.onChanged = onChanged
+        watcher.onEnded = onEnded
+        watcher.onCancelled = onCancelled
+    }
+
+    final class Watcher: UIView, UIGestureRecognizerDelegate {
+        var isEnabled = true
+        var onBegan: (CGFloat) -> Void = { _ in }
+        var onChanged: (CGFloat) -> Void = { _ in }
+        var onEnded: (CGFloat, CGFloat) -> Void = { _, _ in }
+        var onCancelled: () -> Void = {}
+
+        private weak var touchedHorizontalScrollView: UIScrollView?
+
+        private lazy var pan: UIPanGestureRecognizer = {
+            let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
+            pan.maximumNumberOfTouches = 1
+            pan.cancelsTouchesInView = true
+            pan.delegate = self
+            return pan
+        }()
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            pan.view?.removeGestureRecognizer(pan)
+            window?.addGestureRecognizer(pan)
+        }
+
+        private var hasPresentedOverlay: Bool {
+            window?.rootViewController?.presentedViewController != nil
+        }
+
+        @objc private func handlePan(_ recognizer: UIPanGestureRecognizer) {
+            let translation = recognizer.translation(in: window).x
+            switch recognizer.state {
+            case .began:
+                onBegan(translation)
+            case .changed:
+                onChanged(translation)
+            case .ended:
+                onEnded(translation, recognizer.velocity(in: window).x)
+                touchedHorizontalScrollView = nil
+            case .cancelled, .failed:
+                onCancelled()
+                touchedHorizontalScrollView = nil
+            default:
+                break
+            }
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            touchedHorizontalScrollView = nil
+            guard isEnabled, !hasPresentedOverlay, touch.window === window else { return false }
+            var current = touch.view
+            while let view = current {
+                if view is UITextInput || view is UISlider || view is UISwitch {
+                    return false
+                }
+                if touchedHorizontalScrollView == nil,
+                   let scrollView = view as? UIScrollView,
+                   DrawerSwipePolicy.hasHorizontalScroll(
+                       contentWidth: scrollView.contentSize.width,
+                       boundsWidth: scrollView.bounds.width
+                   )
+                {
+                    touchedHorizontalScrollView = scrollView
+                }
+                current = view.superview
+            }
+            return true
+        }
+
+        override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard isEnabled, !hasPresentedOverlay else { return false }
+            let translation = pan.translation(in: window)
+            let velocity = pan.velocity(in: window)
+            let horizontal = touchedHorizontalScrollView
+            return DrawerSwipePolicy.shouldBegin(
+                translation: translation,
+                velocity: velocity,
+                horizontalScrollOffsetX: horizontal?.contentOffset.x,
+                horizontalMinOffsetX: horizontal.map { -$0.adjustedContentInset.left }
+            )
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            guard isEnabled, !hasPresentedOverlay else { return false }
+            return otherGestureRecognizer is UIPanGestureRecognizer && otherGestureRecognizer.view is UIScrollView
+        }
+    }
 }
