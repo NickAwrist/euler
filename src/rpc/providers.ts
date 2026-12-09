@@ -36,6 +36,7 @@ import {
 } from "../models/chatgpt";
 import { withContainerLoopbackHint } from "../models/containerNetworkHint";
 import {
+  clearOllamaModelCache,
   getOllamaClient,
   getOllamaHostConfig,
   invalidateOllamaClientCache,
@@ -149,6 +150,7 @@ export const providerService: ServiceImpl<typeof ProviderService> = {
       await getOllamaClient().list();
       return { connected: true };
     } catch (error) {
+      clearOllamaModelCache();
       return { connected: false, error: errorMessage(error) };
     }
   },

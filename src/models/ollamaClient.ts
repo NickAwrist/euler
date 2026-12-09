@@ -1,8 +1,20 @@
-import { Ollama } from "ollama";
+import { type ListResponse, Ollama } from "ollama";
 import { getOllamaHost } from "../db/index";
 import { providerHostConfig } from "./providerHostConfig";
+import { KeyedTtlCache } from "./ttlCache";
+
+const OLLAMA_MODELS_TTL_MS = 30_000;
+
+export type OllamaModelEntry = {
+  model: ListResponse["models"][number];
+  capabilities: string[];
+};
 
 let cached: { hostKey: string; client: Ollama } | null = null;
+const modelCache = new KeyedTtlCache<readonly OllamaModelEntry[]>(
+  OLLAMA_MODELS_TTL_MS,
+  false,
+);
 
 function cacheKey(): string {
   return getOllamaHost() || "__default__";
@@ -19,8 +31,45 @@ export function getOllamaClient(): Ollama {
   return cached.client;
 }
 
+/** Lists Ollama models with capabilities using a short TTL cache and in-flight dedupe. */
+export async function listOllamaModels(options?: {
+  cached?: boolean;
+  now?: () => number;
+}): Promise<readonly OllamaModelEntry[]> {
+  const key = cacheKey();
+  return modelCache.get(
+    key,
+    async () => {
+      const client = getOllamaClient();
+      const { models } = await client.list();
+      const shown = await Promise.allSettled(
+        models.map((model) => client.show({ model: model.name })),
+      );
+      return models.map((model, index) => {
+        const details = shown[index];
+        const capabilities =
+          details?.status === "fulfilled" &&
+          Array.isArray(details.value.capabilities)
+            ? details.value.capabilities
+            : [];
+        return { model, capabilities };
+      });
+    },
+    {
+      cached: options?.cached,
+      now: options?.now,
+      canCommit: () => cacheKey() === key,
+    },
+  );
+}
+
+export function clearOllamaModelCache(): void {
+  modelCache.clear();
+}
+
 export function invalidateOllamaClientCache(): void {
   cached = null;
+  modelCache.clear();
 }
 
 /** The base URL ollama-js derives from `host`, or its default without one. */

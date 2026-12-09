@@ -20,19 +20,53 @@ import {
 } from "./openRouterModels";
 import { publisherName } from "./openRouterPublishers";
 
+let syncedFetchAt = new WeakMap<GatewayCatalog, number>();
+
+export function resetCatalogSyncState(): void {
+  syncedFetchAt = new WeakMap();
+}
+
 export async function getCatalogPreferences(
   force = false,
   cachedOnly = false,
   service?: GatewayCatalog,
   provider: CatalogProvider = "openrouter",
+  allowStale = false,
 ) {
   const target = service ?? catalogForProvider(provider);
-  const catalog = cachedOnly ? target.peek() : await target.get(force);
-  if (!cachedOnly && catalog.status === "fresh" && catalog.models) {
-    refreshRegistryMetadata(catalog.models, provider);
-    applyPublisherSubscriptions(catalog.models, provider);
+  const sync = (catalog: CatalogResult) => {
+    if (catalog.status === "fresh" && catalog.models) {
+      refreshRegistryMetadata(catalog.models, provider);
+      applyPublisherSubscriptions(catalog.models, provider);
+      if (catalog.lastSuccessfulFetchAt !== null) {
+        syncedFetchAt.set(target, catalog.lastSuccessfulFetchAt);
+      }
+    }
+    return catalog;
+  };
+  if (cachedOnly) return target.peek();
+  if (!force && allowStale) {
+    const peeked = target.peek();
+    if (peeked.models !== null) {
+      if (peeked.status === "fresh") {
+        if (
+          peeked.lastSuccessfulFetchAt === null ||
+          syncedFetchAt.get(target) !== peeked.lastSuccessfulFetchAt
+        ) {
+          return sync(peeked);
+        }
+        return peeked;
+      }
+      if (peeked.status === "stale") {
+        void target
+          .get(false)
+          .then(sync)
+          .catch(() => {});
+      }
+      return peeked;
+    }
   }
-  return catalog;
+  return sync(await target.get(force));
 }
 export function publisherModels(
   catalog: CatalogResult,

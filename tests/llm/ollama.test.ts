@@ -6,6 +6,7 @@ import {
   ollamaReasoning,
   streamOllamaChat,
 } from "../../src/llm/ollamaProvider";
+import { listOllamaModels } from "../../src/models/ollamaClient";
 import { UsageQuery } from "../../src/usage";
 import { Code, rpc, rpcCode } from "../helpers/rpc";
 
@@ -131,4 +132,86 @@ test("Ollama thinking models get levels for gpt-oss and a toggle otherwise", () 
     supportedEfforts: ["low", "medium", "high"],
     defaultEffort: "medium",
   });
+});
+
+test("listOllamaModels coalesces calls, reuses TTL cache, surfaces disconnects, and isolates hosts", async () => {
+  let tagCalls = 0;
+  let modelName = "qwen3:8b";
+  let server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch: (req) => {
+      const path = new URL(req.url).pathname;
+      if (path.endsWith("/api/tags")) {
+        tagCalls++;
+        return Response.json({
+          models: [
+            {
+              name: modelName,
+              model: modelName,
+              details: { family: "qwen3" },
+            },
+          ],
+        });
+      }
+      return Response.json({ capabilities: ["completion", "tools"] });
+    },
+  });
+  let now = 1_000;
+  try {
+    setOllamaHost(`http://127.0.0.1:${server.port}`);
+    const [first, second] = await Promise.all([
+      listOllamaModels({ now: () => now }),
+      listOllamaModels({ now: () => now }),
+    ]);
+    expect(tagCalls).toBe(1);
+    expect(first.map((entry) => entry.model.name)).toEqual(["qwen3:8b"]);
+    expect(second.map((entry) => entry.model.name)).toEqual(["qwen3:8b"]);
+
+    // Within 30 s TTL reuses the cached models.
+    modelName = "qwen3:14b";
+    expect(
+      (await listOllamaModels({ now: () => now + 10_000 })).map(
+        (entry) => entry.model.name,
+      ),
+    ).toEqual(["qwen3:8b"]);
+    expect(tagCalls).toBe(1);
+
+    // After TTL expires, refreshes and reflects updated local models immediately.
+    now += 31_000;
+    expect(
+      (await listOllamaModels({ now: () => now })).map(
+        (entry) => entry.model.name,
+      ),
+    ).toEqual(["qwen3:14b"]);
+    expect(tagCalls).toBe(2);
+
+    // Stopping Ollama and checking health evicts the cache so ListModels reports disconnected.
+    server.stop(true);
+    const { providers, models } = rpc();
+    expect((await providers.getOllamaHealth({})).connected).toBe(false);
+    const listed = await models.listModels({});
+    expect(listed.providers?.ollama?.connected).toBe(false);
+    expect(listed.models).toEqual([]);
+
+    // Switching to another healthy host does not reuse stale state.
+    server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: (req) =>
+        new URL(req.url).pathname.endsWith("/api/tags")
+          ? Response.json({
+              models: [{ name: "gemma3:4b", details: { family: "gemma3" } }],
+            })
+          : Response.json({ capabilities: ["completion"] }),
+    });
+    setOllamaHost(`http://127.0.0.1:${server.port}`);
+    expect(
+      (await listOllamaModels({ now: () => now })).map(
+        (entry) => entry.model.name,
+      ),
+    ).toEqual(["gemma3:4b"]);
+  } finally {
+    server.stop(true);
+  }
 });

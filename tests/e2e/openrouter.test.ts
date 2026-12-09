@@ -400,4 +400,131 @@ describe("OpenRouter API integration", () => {
       await agentRuntime.deleteSession(TEST_USER_ID, id);
     }
   });
+
+  test("listModels queries Ollama, gateways, and ChatGPT in parallel and reuses warm caches", async () => {
+    const { rmSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const { saveChatGptCredential } = await import("../../src/db/chatgpt");
+    const { DATA_ROOT } = await import("../../src/db/constants");
+    const { invalidateOllamaClientCache } = await import(
+      "../../src/models/ollamaClient"
+    );
+    const { vercelGatewayCatalog } = await import(
+      "../../src/models/openRouterModels"
+    );
+    let ollamaTags = 0;
+    let openrouterFetches = 0;
+    let chatgptFetches = 0;
+    let arrived = 0;
+    let releaseBarrier!: () => void;
+    const allArrived = new Promise<void>((resolve) => {
+      releaseBarrier = resolve;
+    });
+    const markArrived = () => {
+      arrived++;
+      if (arrived === 3) releaseBarrier();
+      return allArrived;
+    };
+    const baseFetch = globalThis.fetch;
+    globalThis.fetch = Object.assign(
+      async (input: string | URL | Request, init?: RequestInit) => {
+        const url =
+          typeof input === "string"
+            ? input
+            : input instanceof URL
+              ? input.toString()
+              : input.url;
+        if (url.endsWith("/api/tags")) {
+          ollamaTags++;
+          await markArrived();
+          return baseFetch(input, init);
+        }
+        if (url === "https://openrouter.ai/api/v1/models") {
+          openrouterFetches++;
+          await markArrived();
+          return baseFetch(input, init);
+        }
+        if (url === "https://api.openai.com/v1/models") {
+          chatgptFetches++;
+          await markArrived();
+          return Response.json({
+            models: [
+              {
+                slug: "gpt-fast",
+                display_name: "GPT Fast",
+                visibility: "list",
+              },
+            ],
+          });
+        }
+        return baseFetch(input, init);
+      },
+      { preconnect: baseFetch.preconnect },
+    );
+
+    try {
+      setOllamaHost("http://ollama.parallel.test");
+      invalidateOllamaClientCache();
+      setOpenRouterApiKey("sk-or-parallel");
+      openRouterCatalog.reset();
+      vercelGatewayCatalog.reset();
+      setOpenRouterModelEnabled(
+        normalizeCatalog({
+          data: [
+            {
+              id: "openai/gpt-5.6-terra",
+              name: "OpenAI: GPT-5.6 Terra",
+              created: 1700000000,
+              architecture: {
+                input_modalities: ["text"],
+                output_modalities: ["text"],
+              },
+            },
+          ],
+        })[0]!,
+        true,
+      );
+      saveChatGptCredential(TEST_USER_ID, {
+        clientId: "cid",
+        subject: "sub",
+        email: "a@example.com",
+        name: "A",
+        picture: null,
+        accessToken: "tok",
+        refreshToken: "ref",
+        idToken: "id",
+        scopes: ["chatgpt.tokens.use.direct"],
+        expiresAt: Date.now() + 3_600_000,
+      });
+
+      const { models } = rpc();
+      // All three providers must reach the barrier concurrently or this stalls.
+      const first = await models.listModels({});
+      expect(arrived).toBe(3);
+      expect(
+        first.models.some((m) => m.provider === ModelProvider.OLLAMA),
+      ).toBe(true);
+      expect(
+        first.models.some((m) => m.provider === ModelProvider.OPENROUTER),
+      ).toBe(true);
+      expect(
+        first.models.some((m) => m.provider === ModelProvider.CHATGPT),
+      ).toBe(true);
+      expect([ollamaTags, openrouterFetches, chatgptFetches]).toEqual([
+        1, 1, 1,
+      ]);
+
+      const second = await models.listModels({});
+      expect(second.models.length).toBe(first.models.length);
+      expect([ollamaTags, openrouterFetches, chatgptFetches]).toEqual([
+        1, 1, 1,
+      ]);
+    } finally {
+      releaseBarrier();
+      globalThis.fetch = baseFetch;
+      rmSync(join(DATA_ROOT, "chatgpt", `${TEST_USER_ID}.json`), {
+        force: true,
+      });
+    }
+  });
 });

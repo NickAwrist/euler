@@ -12,9 +12,14 @@ final class PreferenceStore {
     private(set) var error: String?
 
     @ObservationIgnored let client: any Euler_V1_PreferenceServiceClientInterface
+    @ObservationIgnored private let cache: DiskCache?
 
-    init(client: any Euler_V1_PreferenceServiceClientInterface) {
+    init(client: any Euler_V1_PreferenceServiceClientInterface, cache: DiskCache? = nil) {
         self.client = client
+        self.cache = cache
+        if let cached = cache?.load(Euler_V1_UserPreferences.self, named: "preferences") {
+            preferences = cached
+        }
     }
 
     var settings: Euler_V1_UserSettings { preferences.settings }
@@ -27,6 +32,7 @@ final class PreferenceStore {
             preferences = try await saved.preferences
             environment = try await ownership
             error = nil
+            cache?.save(preferences, named: "preferences")
         } catch {
             self.error = error.displayMessage
         }
@@ -38,11 +44,13 @@ final class PreferenceStore {
         var request = Euler_V1_UpdatePreferencesRequest()
         build(&request)
         preferences = try await client.updatePreferences(request: request, headers: [:]).value().preferences
+        cache?.save(preferences, named: "preferences")
     }
 
     /// Adopts preferences another call saved and returned, such as a permission rule change.
     func adopt(_ preferences: Euler_V1_UserPreferences) {
         self.preferences = preferences
+        cache?.save(preferences, named: "preferences")
     }
 
     /// The personalization sent with each turn, as the web builds it.

@@ -21,7 +21,7 @@ import {
 import { type CatalogProvider, gatewayModelId } from "../llm/index";
 import { ollamaReasoning } from "../llm/ollamaProvider";
 import { chatGptModels, chatGptStatus } from "../models/chatgpt";
-import { getOllamaClient } from "../models/ollamaClient";
+import { listOllamaModels } from "../models/ollamaClient";
 import { openRouterRouteSchema } from "../models/openRouterModels";
 import {
   getCatalogPreferences,
@@ -49,19 +49,10 @@ const WIRE_CATALOG_PROVIDER: Record<CatalogProvider, ModelProvider> = {
   vercel_gateway: ModelProvider.VERCEL_GATEWAY,
 };
 
-async function ollamaModels(owner: string): Promise<Model[]> {
+async function ollamaModels(owner: string, cached: boolean): Promise<Model[]> {
   const favorites = listModelFavorites(owner);
-  const { models } = await getOllamaClient().list();
-  const shown = await Promise.allSettled(
-    models.map((model) => getOllamaClient().show({ model: model.name })),
-  );
-  return models.map((model, index) => {
-    const details = shown[index];
-    const capabilities =
-      details?.status === "fulfilled" &&
-      Array.isArray(details.value.capabilities)
-        ? details.value.capabilities
-        : [];
+  const entries = await listOllamaModels({ cached });
+  return entries.map(({ model, capabilities }) => {
     const modified = new Date(model.modified_at);
     return create(ModelSchema, {
       id: model.name,
@@ -87,23 +78,27 @@ async function ollamaModels(owner: string): Promise<Model[]> {
   });
 }
 
+function hasGatewaySelections(provider: CatalogProvider): boolean {
+  return (
+    listOpenRouterModels(provider).some((model) => model.enabled === 1) ||
+    listOpenRouterPublishers(provider).some(
+      (publisher) => publisher.subscribed === 1,
+    )
+  );
+}
+
 async function gatewayModels(
   provider: CatalogProvider,
   owner: string,
   cached: boolean,
 ) {
-  const hasSelections = listOpenRouterModels(provider).some(
-    (model) => model.enabled === 1,
-  );
-  const hasSubscriptions = listOpenRouterPublishers(provider).some(
-    (publisher) => publisher.subscribed === 1,
-  );
-  if (!hasSelections && !hasSubscriptions) return [];
+  if (!hasGatewaySelections(provider)) return [];
   const catalog = await getCatalogPreferences(
     false,
     cached,
     undefined,
     provider,
+    !cached,
   );
   // Discovery may have enabled the first model for a subscribed publisher.
   const publishers = new Set(
@@ -137,9 +132,9 @@ async function gatewayModels(
     );
 }
 
-async function chatgptModels(owner: string) {
+async function chatgptModels(owner: string, cached: boolean) {
   const favorites = listModelFavorites(owner);
-  return (await chatGptModels(owner)).map((model) =>
+  return (await chatGptModels(owner, { cached })).map((model) =>
     create(ModelSchema, {
       id: `chatgpt:${model.slug}`,
       name: model.display_name,
@@ -156,41 +151,76 @@ async function chatgptModels(owner: string) {
   );
 }
 
+/** Preloads configured gateway catalogs at server startup so early ListModels calls hit warm memory. */
+export async function warmModelCatalogs(): Promise<void> {
+  const tasks: Promise<unknown>[] = [];
+  if (getOpenRouterApiKey().length > 0 && hasGatewaySelections("openrouter")) {
+    tasks.push(
+      getCatalogPreferences(false, false, undefined, "openrouter").catch(
+        () => {},
+      ),
+    );
+  }
+  if (
+    getVercelGatewayApiKey().length > 0 &&
+    hasGatewaySelections("vercel_gateway")
+  ) {
+    tasks.push(
+      getCatalogPreferences(false, false, undefined, "vercel_gateway").catch(
+        () => {},
+      ),
+    );
+  }
+  await Promise.all(tasks);
+}
+
 export const modelService: ServiceImpl<typeof ModelService> = {
   async listModels(request, context) {
     const owner = ownerOf(context);
-    let ollama: Model[] = [];
-    let ollamaError: string | undefined;
-    try {
-      ollama = await ollamaModels(owner);
-    } catch (error) {
-      ollamaError = errorMessage(error);
-    }
+    const cached = request.cachedCatalog;
     const openrouterConfigured = getOpenRouterApiKey().length > 0;
     const vercelGatewayConfigured = getVercelGatewayApiKey().length > 0;
-    const [openrouter, vercelGateway] = await Promise.all([
-      openrouterConfigured
-        ? gatewayModels("openrouter", owner, request.cachedCatalog)
-        : Promise.resolve([]),
-      vercelGatewayConfigured
-        ? gatewayModels("vercel_gateway", owner, request.cachedCatalog)
-        : Promise.resolve([]),
-    ]);
     const chatgptConfigured = chatGptStatus(owner).planEnabled;
-    let chatgpt: Model[] = [];
-    let chatgptError: string | undefined;
-    if (chatgptConfigured) {
-      try {
-        chatgpt = await chatgptModels(owner);
-      } catch (error) {
-        chatgptError = errorMessage(error);
-      }
-    }
+
+    const [ollamaResult, openrouter, vercelGateway, chatgptResult] =
+      await Promise.all([
+        ollamaModels(owner, cached).then(
+          (models) => ({ models, error: undefined as string | undefined }),
+          (error) => ({ models: [] as Model[], error: errorMessage(error) }),
+        ),
+        openrouterConfigured
+          ? gatewayModels("openrouter", owner, cached)
+          : Promise.resolve([]),
+        vercelGatewayConfigured
+          ? gatewayModels("vercel_gateway", owner, cached)
+          : Promise.resolve([]),
+        chatgptConfigured
+          ? chatgptModels(owner, cached).then(
+              (models) => ({ models, error: undefined as string | undefined }),
+              (error) => ({
+                models: [] as Model[],
+                error: errorMessage(error),
+              }),
+            )
+          : Promise.resolve({
+              models: [] as Model[],
+              error: undefined as string | undefined,
+            }),
+      ]);
+
     return {
-      models: [...ollama, ...openrouter, ...vercelGateway, ...chatgpt],
+      models: [
+        ...ollamaResult.models,
+        ...openrouter,
+        ...vercelGateway,
+        ...chatgptResult.models,
+      ],
       providers: {
-        chatgpt: { configured: chatgptConfigured, error: chatgptError },
-        ollama: { connected: ollamaError === undefined, error: ollamaError },
+        chatgpt: { configured: chatgptConfigured, error: chatgptResult.error },
+        ollama: {
+          connected: ollamaResult.error === undefined,
+          error: ollamaResult.error,
+        },
         openrouter: { configured: openrouterConfigured },
         vercelGateway: { configured: vercelGatewayConfigured },
       },

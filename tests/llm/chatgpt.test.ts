@@ -308,6 +308,67 @@ test("ChatGPT catalog exposes each model's supported API efforts and default", a
   expect(models[2]?.reasoning).toBeNull();
 });
 
+test("ChatGPT catalog caches per owner, serves stale while revalidating, and clears on disconnect", async () => {
+  saveChatGptCredential(owner, credential());
+  let calls = 0;
+  let now = 1000;
+  let slug = "gpt-v1";
+  mockFetch(async (input) => {
+    if (String(input).endsWith("revoke"))
+      return new Response(null, { status: 200 });
+    calls++;
+    return Response.json({
+      models: [{ slug, display_name: slug, visibility: "list" }],
+    });
+  });
+
+  const [first, concurrent] = await Promise.all([
+    chatGptModels(owner, { now: () => now }),
+    chatGptModels(owner, { now: () => now }),
+  ]);
+  expect(calls).toBe(1);
+  expect(first.map((m) => m.slug)).toEqual(["gpt-v1"]);
+  expect(concurrent.map((m) => m.slug)).toEqual(["gpt-v1"]);
+
+  // Warm hit within TTL does not refetch.
+  expect(
+    (await chatGptModels(owner, { now: () => now + 60_000 }))[0]?.slug,
+  ).toBe("gpt-v1");
+  expect(calls).toBe(1);
+
+  // Past TTL returns stale immediately and refreshes in the background.
+  slug = "gpt-v2";
+  now += 6 * 60 * 1000;
+  expect((await chatGptModels(owner, { now: () => now }))[0]?.slug).toBe(
+    "gpt-v1",
+  );
+  await Bun.sleep(10);
+  expect(calls).toBe(2);
+  expect((await chatGptModels(owner, { now: () => now }))[0]?.slug).toBe(
+    "gpt-v2",
+  );
+
+  // Disconnect clears the cached models.
+  await disconnectChatGpt(owner);
+  saveChatGptCredential(owner, credential());
+  slug = "gpt-v3";
+  expect((await chatGptModels(owner, { now: () => now }))[0]?.slug).toBe(
+    "gpt-v3",
+  );
+  expect(calls).toBe(3);
+
+  // Failed background revalidation evicts the stale cache so the next call surfaces the error.
+  mockFetch(async () => new Response(null, { status: 401 }));
+  now += 6 * 60 * 1000;
+  expect((await chatGptModels(owner, { now: () => now }))[0]?.slug).toBe(
+    "gpt-v3",
+  );
+  await Bun.sleep(10);
+  await expect(chatGptModels(owner, { now: () => now })).rejects.toThrow(
+    "ChatGPT models unavailable",
+  );
+});
+
 test("inference uses the selected user's credential and effort and disables storage", async () => {
   saveChatGptCredential(owner, credential());
   let expectedEffort: string | undefined;

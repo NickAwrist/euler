@@ -1,3 +1,4 @@
+import Connect
 import EulerAPI
 import Foundation
 import Testing
@@ -66,5 +67,124 @@ struct ModelProviderTests {
         let second = WelcomeGreeting.next()
         #expect(WelcomeGreeting.questions.contains(first.question))
         #expect(second.question != first.question)
+    }
+}
+
+private final class FakeModelServiceClient: Euler_V1_ModelServiceClientInterface, @unchecked Sendable {
+    var response: Euler_V1_ListModelsResponse
+    var delay: Duration = .zero
+    private(set) var listCalls = 0
+
+    init(models: [Euler_V1_Model]) {
+        var response = Euler_V1_ListModelsResponse()
+        response.models = models
+        self.response = response
+    }
+
+    func listModels(request: Euler_V1_ListModelsRequest, headers: Headers) async -> ResponseMessage<Euler_V1_ListModelsResponse> {
+        listCalls += 1
+        if delay > .zero { try? await Task.sleep(for: delay) }
+        return ResponseMessage(code: .ok, headers: [:], result: .success(response), trailers: [:])
+    }
+
+    func setFavorite(request: Euler_V1_SetFavoriteRequest, headers: Headers) async -> ResponseMessage<Euler_V1_SetFavoriteResponse> {
+        ResponseMessage(code: .ok, headers: [:], result: .success(.init()), trailers: [:])
+    }
+}
+
+private final class FakePreferenceServiceClient: Euler_V1_PreferenceServiceClientInterface, @unchecked Sendable {
+    var preferences: Euler_V1_UserPreferences
+
+    init(preferences: Euler_V1_UserPreferences) {
+        self.preferences = preferences
+    }
+
+    func getPreferences(request: Euler_V1_GetPreferencesRequest, headers: Headers) async -> ResponseMessage<Euler_V1_GetPreferencesResponse> {
+        var response = Euler_V1_GetPreferencesResponse()
+        response.preferences = preferences
+        return ResponseMessage(code: .ok, headers: [:], result: .success(response), trailers: [:])
+    }
+
+    func updatePreferences(request: Euler_V1_UpdatePreferencesRequest, headers: Headers) async -> ResponseMessage<Euler_V1_UpdatePreferencesResponse> {
+        var response = Euler_V1_UpdatePreferencesResponse()
+        response.preferences = preferences
+        return ResponseMessage(code: .ok, headers: [:], result: .success(response), trailers: [:])
+    }
+
+    func putPermissionRule(request: Euler_V1_PutPermissionRuleRequest, headers: Headers) async -> ResponseMessage<Euler_V1_PutPermissionRuleResponse> {
+        ResponseMessage(code: .ok, headers: [:], result: .success(.init()), trailers: [:])
+    }
+
+    func deletePermissionRule(request: Euler_V1_DeletePermissionRuleRequest, headers: Headers) async -> ResponseMessage<Euler_V1_DeletePermissionRuleResponse> {
+        ResponseMessage(code: .ok, headers: [:], result: .success(.init()), trailers: [:])
+    }
+
+    func listPermissionTools(request: Euler_V1_ListPermissionToolsRequest, headers: Headers) async -> ResponseMessage<Euler_V1_ListPermissionToolsResponse> {
+        ResponseMessage(code: .ok, headers: [:], result: .success(.init()), trailers: [:])
+    }
+
+    func getEnvironment(request: Euler_V1_GetEnvironmentRequest, headers: Headers) async -> ResponseMessage<Euler_V1_GetEnvironmentResponse> {
+        ResponseMessage(code: .ok, headers: [:], result: .success(.init()), trailers: [:])
+    }
+}
+
+@MainActor
+struct StoreCacheTests {
+    private func temporaryCache() -> (DiskCache, URL) {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "EulerCacheTest-\(UUID().uuidString)", directoryHint: .isDirectory)
+        return (DiskCache(directory: dir), dir)
+    }
+
+    @Test func modelStoreHydratesFromDiskCacheAndCoalescesOverlappingLoads() async throws {
+        let (cache, dir) = temporaryCache()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        var model = Euler_V1_Model()
+        model.id = "openrouter:anthropic/claude-sonnet-4"
+        model.name = "Claude Sonnet 4"
+        model.provider = .openrouter
+        model.route = "anthropic/claude-sonnet-4"
+        model.configured = true
+        model.availability = .available
+
+        let client = FakeModelServiceClient(models: [model])
+        client.delay = .milliseconds(40)
+
+        let first = ModelStore(client: client, userID: "user-1", cache: cache)
+        #expect(first.models.isEmpty)
+
+        async let loadA: Void = first.load()
+        async let loadB: Void = first.load()
+        _ = await (loadA, loadB)
+        #expect(client.listCalls == 1)
+        #expect(first.loaded)
+        #expect(first.selectable.map(\.id) == [model.id])
+
+        // Favorites saved through the store persist in the disk cache.
+        try await first.setFavorite(model, true)
+
+        // A relaunched store immediately exposes the cached catalog before calling the network.
+        let relaunched = ModelStore(client: client, userID: "user-1", cache: cache)
+        #expect(!relaunched.loaded)
+        #expect(relaunched.selectable.map(\.id) == [model.id])
+        #expect(relaunched.model(model.id)?.favorite == true)
+    }
+
+    @Test func preferenceStoreHydratesDefaultModelAndAppearanceFromDiskCache() async {
+        let (cache, dir) = temporaryCache()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        var prefs = Euler_V1_UserPreferences()
+        prefs.settings.defaultModel = "openrouter:anthropic/claude-sonnet-4"
+        prefs.appearance.theme = .dracula
+
+        let client = FakePreferenceServiceClient(preferences: prefs)
+        let first = PreferenceStore(client: client, cache: cache)
+        await first.load()
+
+        let relaunched = PreferenceStore(client: client, cache: cache)
+        #expect(!relaunched.loaded)
+        #expect(relaunched.settings.defaultModel == "openrouter:anthropic/claude-sonnet-4")
+        #expect(relaunched.appearance.theme == .dracula)
     }
 }
