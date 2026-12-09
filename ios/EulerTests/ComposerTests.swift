@@ -211,3 +211,56 @@ struct IdentityTests {
         #expect(!Identity.isValidUserID("draft"))
     }
 }
+
+struct DrawerSwipePolicyTests {
+    @Test func beginsOnlyForClearlyRightwardSwipes() {
+        // Horizontal rightward flick or slow drag begins.
+        #expect(DrawerSwipePolicy.shouldBegin(
+            translation: CGPoint(x: 24, y: 4),
+            velocity: CGPoint(x: 450, y: 60),
+            horizontalScrollOffsetX: nil,
+            horizontalMinOffsetX: nil
+        ))
+        #expect(DrawerSwipePolicy.shouldBegin(
+            translation: CGPoint(x: 20, y: 8),
+            velocity: CGPoint(x: 20, y: 5),
+            horizontalScrollOffsetX: nil,
+            horizontalMinOffsetX: nil
+        ))
+        // Vertical scroll and leftward swipe do not begin.
+        #expect(!DrawerSwipePolicy.shouldBegin(
+            translation: CGPoint(x: 12, y: 30),
+            velocity: CGPoint(x: 120, y: 300),
+            horizontalScrollOffsetX: nil,
+            horizontalMinOffsetX: nil
+        ))
+        #expect(!DrawerSwipePolicy.shouldBegin(
+            translation: CGPoint(x: -30, y: 0),
+            velocity: CGPoint(x: -500, y: 0),
+            horizontalScrollOffsetX: nil,
+            horizontalMinOffsetX: nil
+        ))
+    }
+
+    @Test func defersToScrolledHorizontalScrollViewsButAllowsLeadingEdge() {
+        #expect(!DrawerSwipePolicy.shouldBegin(
+            translation: CGPoint(x: 30, y: 0),
+            velocity: CGPoint(x: 500, y: 0),
+            horizontalScrollOffsetX: 48,
+            horizontalMinOffsetX: 0
+        ))
+        #expect(DrawerSwipePolicy.shouldBegin(
+            translation: CGPoint(x: 30, y: 0),
+            velocity: CGPoint(x: 500, y: 0),
+            horizontalScrollOffsetX: 0,
+            horizontalMinOffsetX: 0
+        ))
+    }
+
+    @Test func opensByDistanceOrFlickVelocityAndCancelsOnReverseFlick() {
+        #expect(DrawerSwipePolicy.shouldOpen(translation: 40, velocity: 600, drawerWidth: 320))
+        #expect(DrawerSwipePolicy.shouldOpen(translation: 140, velocity: 10, drawerWidth: 320))
+        #expect(!DrawerSwipePolicy.shouldOpen(translation: 80, velocity: 50, drawerWidth: 320))
+        #expect(!DrawerSwipePolicy.shouldOpen(translation: 180, velocity: -400, drawerWidth: 320))
+    }
+}

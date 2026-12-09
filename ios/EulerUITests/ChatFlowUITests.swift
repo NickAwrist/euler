@@ -113,6 +113,24 @@ final class ChatFlowUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Type / for commands or $ to use a skill."].exists)
     }
 
+    func testSwipingRightFromMidScreenInAChatOpensTheSidebar() {
+        XCTAssertTrue(message.waitForExistence(timeout: 5))
+        message.tap()
+        message.typeText("command:echo hello")
+        app.buttons["Send message"].tap()
+        XCTAssertTrue(app.buttons["New chat"].waitForExistence(timeout: 10), "A sent message opens its chat")
+
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.45))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.45))
+        start.press(forDuration: 0.02, thenDragTo: end)
+
+        let row = app.buttons
+            .matching(identifier: "Drawer chat")
+            .matching(NSPredicate(format: "label CONTAINS %@", "command:echo hello"))
+            .firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "Swiping right from mid-screen should open the drawer")
+    }
+
     func testALongPressOnAReplyOpensItsTextForSelecting() {
         XCTAssertTrue(message.waitForExistence(timeout: 5))
         message.tap()

@@ -78,8 +78,9 @@ Two things render differently from the web:
 
 - The app opens on a new chat, as the web's home does.
 - The chat list is a drawer from the leading edge, opened by the sidebar
-  button or an edge drag. It has the web sidebar's New chat, ephemeral chat,
-  Usage insights, Customization, and Settings.
+  button or a rightward swipe from anywhere on the screen. It has the web
+  sidebar's New chat, ephemeral chat, Usage insights, Customization, and
+  Settings.
 - `openSettings` in the environment opens a Settings page. Inside Settings it
   pushes. Anywhere else it presents the sheet with that page at the bottom of
   the stack, so closing it returns to where it was opened from.
