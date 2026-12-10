@@ -2,6 +2,12 @@ import { defineConfig, devices } from "@playwright/test";
 
 const port = process.env.PW_PORT ?? "5199";
 const baseURL = `http://127.0.0.1:${port}`;
+const webServerCommand =
+  process.env.PW_DEV === "1"
+    ? `bun run dev:ui --port ${port} --strictPort`
+    : process.env.PW_SKIP_BUILD === "1"
+      ? `bunx vite preview --host 127.0.0.1 --port ${port} --strictPort`
+      : `bun run build && bunx vite preview --host 127.0.0.1 --port ${port} --strictPort`;
 
 export default defineConfig({
   testDir: "./tests/browser",
@@ -46,7 +52,7 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: `bun run dev:ui --port ${port} --strictPort`,
+    command: webServerCommand,
     url: `${baseURL}/`,
     reuseExistingServer: !process.env.CI,
   },

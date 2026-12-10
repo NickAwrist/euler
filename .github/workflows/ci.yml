@@ -25,6 +25,14 @@ jobs:
         with:
           bun-version: 1.3.3
 
+      - name: Cache Bun dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
+
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
@@ -50,6 +58,14 @@ jobs:
         with:
           bun-version: 1.3.3
 
+      - name: Cache Bun dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
+
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
@@ -68,6 +84,14 @@ jobs:
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.3.3
+
+      - name: Cache Bun dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -97,13 +121,42 @@ jobs:
         with:
           bun-version: 1.3.3
 
+      - name: Cache Bun dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
+
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      - name: Resolve Playwright version
+        id: pw
+        run: echo "version=$(bun -e 'console.log(require("./node_modules/@playwright/test/package.json").version)')" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright browsers
+        id: pw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ steps.pw.outputs.version }}
+
       - name: Install Chromium
-        run: bunx playwright install --with-deps chromium
+        run: |
+          if [ "${{ steps.pw-cache.outputs.cache-hit }}" = "true" ]; then
+            bunx playwright install-deps chromium
+          else
+            bunx playwright install --with-deps chromium
+          fi
+
+      - name: Build UI bundle
+        run: bun run build
 
       - name: Browser tests
+        env:
+          PW_SKIP_BUILD: "1"
         run: bun run test:browser
 
       - name: Upload Playwright results on failure
@@ -130,6 +183,14 @@ jobs:
         with:
           bun-version: 1.3.3
 
+      - name: Cache Bun dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
+
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
@@ -145,19 +206,56 @@ jobs:
             echo "No changed unit/API test files."
           fi
 
-      - name: Repeat changed Playwright tests
+      - name: Detect changed browser specs
+        id: changed-pw
         run: |
           base="origin/${{ github.base_ref }}"
           changed=$(git diff --name-only --diff-filter=ACMR "$base"...HEAD -- 'tests/browser/*.pw.ts')
           if [ -n "$changed" ]; then
-            echo "Installing Chromium for browser flake gate..."
-            bunx playwright install --with-deps chromium
-            echo "Running flake gate on browser tests:"
-            echo "$changed"
-            echo "$changed" | xargs bunx playwright test --repeat-each=5
+            echo "has_changes=true" >> "$GITHUB_OUTPUT"
+            {
+              echo "files<<EOF"
+              echo "$changed"
+              echo "EOF"
+            } >> "$GITHUB_OUTPUT"
           else
-            echo "No changed browser test files."
+            echo "has_changes=false" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Resolve Playwright version
+        if: steps.changed-pw.outputs.has_changes == 'true'
+        id: pw
+        run: echo "version=$(bun -e 'console.log(require("./node_modules/@playwright/test/package.json").version)')" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright browsers
+        if: steps.changed-pw.outputs.has_changes == 'true'
+        id: pw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ steps.pw.outputs.version }}
+
+      - name: Install Chromium for browser flake gate
+        if: steps.changed-pw.outputs.has_changes == 'true'
+        run: |
+          if [ "${{ steps.pw-cache.outputs.cache-hit }}" = "true" ]; then
+            bunx playwright install-deps chromium
+          else
+            bunx playwright install --with-deps chromium
+          fi
+
+      - name: Build UI bundle for browser flake gate
+        if: steps.changed-pw.outputs.has_changes == 'true'
+        run: bun run build
+
+      - name: Repeat changed Playwright tests
+        if: steps.changed-pw.outputs.has_changes == 'true'
+        env:
+          PW_SKIP_BUILD: "1"
+        run: |
+          echo "Running flake gate on browser tests:"
+          printf '%s\n' "${{ steps.changed-pw.outputs.files }}"
+          printf '%s\n' "${{ steps.changed-pw.outputs.files }}" | xargs bunx playwright test --repeat-each=5
 
   performance:
     runs-on: ubuntu-24.04
@@ -172,11 +270,35 @@ jobs:
         with:
           bun-version: 1.3.3
 
+      - name: Cache Bun dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
+
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      - name: Resolve Playwright version
+        id: pw
+        run: echo "version=$(bun -e 'console.log(require("./node_modules/@playwright/test/package.json").version)')" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright browsers
+        id: pw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ steps.pw.outputs.version }}
+
       - name: Install Chromium
-        run: bunx playwright install --with-deps chromium
+        run: |
+          if [ "${{ steps.pw-cache.outputs.cache-hit }}" = "true" ]; then
+            bunx playwright install-deps chromium
+          else
+            bunx playwright install --with-deps chromium
+          fi
 
       - name: Build
         run: bun run build

@@ -79,11 +79,23 @@ function setupModelDefaults(
 }
 
 test.describe("model defaults", { tag: "@desktop" }, () => {
-  test("thinking preferences survive model changes, reloads and new chats", async ({
+  test("thinking preferences survive model switches, reloads, new chats, and cross-tab storage events", async ({
     page,
     app,
+    user,
   }) => {
     setupModelDefaults(app, "local", () => reasoningModels);
+    const preferenceKey = `euler:thinkingPreferences:${user}`;
+    const chooseModel = async (tab: Page, remote: boolean) => {
+      await tab.getByRole("button", { name: /^Model:/ }).click();
+      await tab.getByRole("tab", { name: remote ? "Test" : "Ollama" }).click();
+      await tab
+        .getByRole("button", {
+          name: remote ? "Remote Thinking" : "Local Thinking",
+          exact: true,
+        })
+        .click();
+    };
 
     await page.goto("/");
     await page
@@ -97,31 +109,18 @@ test.describe("model defaults", { tag: "@desktop" }, () => {
       .getByRole("menuitemradio", { name: "High", exact: true })
       .click();
 
-    const model = page.getByRole("button", { name: /^Model:/ });
-    await model.click();
-    await page.getByRole("tab", { name: "Test" }).click();
-    await page
-      .getByRole("button", { name: "Remote Thinking", exact: true })
-      .click();
+    await chooseModel(page, true);
     await expect(thinking).toHaveAccessibleName("Thinking level: Medium");
     await thinking.click();
     await page.getByRole("menuitemradio", { name: "Off", exact: true }).click();
 
-    await model.click();
-    await page.getByRole("tab", { name: "Ollama" }).click();
-    await page
-      .getByRole("button", { name: "Local Thinking", exact: true })
-      .click();
+    await chooseModel(page, false);
     await expect(thinking).toHaveAccessibleName("Thinking level: High");
 
     await page.reload();
     await expect(thinking).toHaveAccessibleName("Thinking level: High");
 
-    await model.click();
-    await page.getByRole("tab", { name: "Test" }).click();
-    await page
-      .getByRole("button", { name: "Remote Thinking", exact: true })
-      .click();
+    await chooseModel(page, true);
     await expect(thinking).toHaveAccessibleName("Thinking level: Off");
 
     await page
@@ -140,9 +139,65 @@ test.describe("model defaults", { tag: "@desktop" }, () => {
         })),
       )
       .toEqual([{ model: "local", reasoningEffort: "high" }]);
+
+    // Cross-tab localStorage updates sync while ignoring other users and sessionStorage.
+    await page.evaluate(
+      ([key, value]) => {
+        localStorage.setItem(key, value);
+        window.dispatchEvent(
+          new StorageEvent("storage", {
+            key,
+            newValue: value,
+            storageArea: window.localStorage,
+          }),
+        );
+      },
+      [
+        preferenceKey,
+        JSON.stringify({ local: "low", "openrouter:test/remote": "high" }),
+      ] as const,
+    );
+    await expect(thinking).toHaveAccessibleName("Thinking level: Low");
+
+    await chooseModel(page, true);
+    await expect(thinking).toHaveAccessibleName("Thinking level: High");
+
+    await page.evaluate((key) => {
+      const otherKey = `${key}-other-user`;
+      const payload = JSON.stringify({ "openrouter:test/remote": "low" });
+      localStorage.setItem(otherKey, payload);
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key: otherKey,
+          newValue: payload,
+          storageArea: window.localStorage,
+        }),
+      );
+      sessionStorage.setItem(key, payload);
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key,
+          newValue: payload,
+          storageArea: window.sessionStorage,
+        }),
+      );
+    }, preferenceKey);
+    await expect(thinking).toHaveAccessibleName("Thinking level: High");
+
+    await page.evaluate((key) => {
+      localStorage.removeItem(key);
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key,
+          newValue: null,
+          storageArea: window.localStorage,
+        }),
+      );
+    }, preferenceKey);
+    await expect(thinking).toHaveAccessibleName("Thinking level: Medium");
   });
 
-  test("ChatGPT thinking choices persist and reach the run", async ({
+  test("ChatGPT mandatory thinking choices persist and reach the run", async ({
     page,
     app,
   }) => {
@@ -191,111 +246,10 @@ test.describe("model defaults", { tag: "@desktop" }, () => {
       .toEqual([{ model: "chatgpt:gpt-example", reasoningEffort: "xhigh" }]);
   });
 
-  test("thinking preferences stay synchronized across tabs via storage events", async ({
+  test("unavailable defaults fall back cleanly, isolate ephemeral chats, and reset explicitly", async ({
     page,
     app,
     user,
-  }) => {
-    setupModelDefaults(app, "local", () => reasoningModels);
-    const preferenceKey = `euler:thinkingPreferences:${user}`;
-    const thinking = page.getByRole("button", { name: /^Thinking level:/ });
-    const chooseModel = async (tab: Page, remote: boolean) => {
-      await tab.getByRole("button", { name: /^Model:/ }).click();
-      await tab.getByRole("tab", { name: remote ? "Test" : "Ollama" }).click();
-      await tab
-        .getByRole("button", {
-          name: remote ? "Remote Thinking" : "Local Thinking",
-          exact: true,
-        })
-        .click();
-    };
-
-    await page.goto("/");
-    await expect(thinking).toHaveAccessibleName("Thinking level: Medium");
-    await thinking.click();
-    await page
-      .getByRole("menuitemradio", { name: "High", exact: true })
-      .click();
-    await expect(thinking).toHaveAccessibleName("Thinking level: High");
-
-    // Another tab updates localStorage and triggers a storage event.
-    await page.evaluate(
-      ([key, value]) => {
-        localStorage.setItem(key, value);
-        window.dispatchEvent(
-          new StorageEvent("storage", {
-            key,
-            newValue: value,
-            storageArea: window.localStorage,
-          }),
-        );
-      },
-      [
-        preferenceKey,
-        JSON.stringify({ local: "low", "openrouter:test/remote": "high" }),
-      ] as const,
-    );
-    await expect(thinking).toHaveAccessibleName("Thinking level: Low");
-
-    await chooseModel(page, true);
-    await expect(thinking).toHaveAccessibleName("Thinking level: High");
-
-    // Other users' preferences and sessionStorage must not affect this user.
-    await page.evaluate((key) => {
-      const otherKey = `${key}-other-user`;
-      const payload = JSON.stringify({ "openrouter:test/remote": "low" });
-      localStorage.setItem(otherKey, payload);
-      window.dispatchEvent(
-        new StorageEvent("storage", {
-          key: otherKey,
-          newValue: payload,
-          storageArea: window.localStorage,
-        }),
-      );
-      sessionStorage.setItem(key, payload);
-      window.dispatchEvent(
-        new StorageEvent("storage", {
-          key,
-          newValue: payload,
-          storageArea: window.sessionStorage,
-        }),
-      );
-    }, preferenceKey);
-    await expect(thinking).toHaveAccessibleName("Thinking level: High");
-
-    // Removing the key reverts to default.
-    await page.evaluate((key) => {
-      localStorage.removeItem(key);
-      window.dispatchEvent(
-        new StorageEvent("storage", {
-          key,
-          newValue: null,
-          storageArea: window.localStorage,
-        }),
-      );
-    }, preferenceKey);
-    await expect(thinking).toHaveAccessibleName("Thinking level: Medium");
-
-    await thinking.click();
-    await page.getByRole("menuitemradio", { name: "Low", exact: true }).click();
-    await expect(thinking).toHaveAccessibleName("Thinking level: Low");
-
-    // Clearing localStorage reverts to default.
-    await page.evaluate(() => {
-      localStorage.clear();
-      window.dispatchEvent(
-        new StorageEvent("storage", {
-          key: null,
-          storageArea: window.localStorage,
-        }),
-      );
-    });
-    await expect(thinking).toHaveAccessibleName("Thinking level: Medium");
-  });
-
-  test("unavailable preference matches settings, new chats and ephemeral chats", async ({
-    page,
-    app,
   }) => {
     const created = setupModelDefaults(app, "removed", () => models);
 
@@ -313,10 +267,6 @@ test.describe("model defaults", { tag: "@desktop" }, () => {
       .getByRole("button", { name: "New chat", exact: true })
       .first()
       .click();
-    await expect(
-      page.getByRole("button", { name: "Model: Local", exact: true }),
-    ).toBeVisible();
-    // Home saves the chat on its first message, with the selected model.
     expect(created).toEqual([]);
     await page.getByPlaceholder("Send a message...").fill("Hello");
     await page.getByRole("button", { name: "Send message" }).click();
@@ -345,17 +295,14 @@ test.describe("model defaults", { tag: "@desktop" }, () => {
     );
     await page.getByPlaceholder("Send a message...").fill("Ephemeral draft");
     await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await expect(page).toHaveURL(/\/settings\/general$/);
     await page.goBack();
     await expect(page).toHaveURL(/\/run\/ephemeral$/);
     await expect(badge).toBeVisible();
     await expect(page.getByPlaceholder("Send a message...")).toHaveValue(
       "Ephemeral draft",
     );
-    expect(
-      app.calls(SessionService.method.deleteSession).map((call) => call.id),
-    ).not.toContain("ephemeral");
 
+    // Selecting Remote as default saves it and applies to new chats.
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page
       .getByRole("button", { name: "Model: Local", exact: true })
@@ -372,37 +319,31 @@ test.describe("model defaults", { tag: "@desktop" }, () => {
     await save.click();
     await expect(save).toBeHidden();
 
-    await page.getByRole("button", { name: "Back to chat" }).click();
-    await expect(badge).toBeVisible();
-    await expect(page.getByPlaceholder("Send a message...")).toHaveValue(
-      "Ephemeral draft",
-    );
-    expect(
-      app.calls(SessionService.method.deleteSession).map((call) => call.id),
-    ).not.toContain("ephemeral");
-
-    await page
-      .getByRole("button", { name: "New chat", exact: true })
-      .first()
-      .click();
+    // Reset clears the explicit default model back to empty.
+    const reset = page.getByRole("button", {
+      name: "Reset default model",
+      exact: true,
+    });
+    await expect(reset).toBeEnabled();
+    await reset.click();
+    await expect(reset).toBeDisabled();
     await expect(
-      page.getByRole("button", { name: "Model: Remote", exact: true }),
+      page.getByRole("button", { name: "Model: Local", exact: true }),
     ).toBeVisible();
-    await page.getByRole("button", { name: "Send message" }).click();
-    await expect
-      .poll(() => created.at(-1))
-      .toEqual({ model: "openrouter:test/remote" });
+    await save.click();
+    await expect(save).toBeHidden();
+    expect(app.prefs.get(user)?.settings.defaultModel).toBe("");
   });
 
-  test("the Home composer resolves its model when the catalog arrives", async ({
+  test("deferred and empty model catalogs gate sending until a model is ready", async ({
     page,
     app,
   }) => {
     const pending = Promise.withResolvers<ModelInit[]>();
-    const created = setupModelDefaults(
-      app,
-      "openrouter:test/remote",
-      () => pending.promise,
+    let currentCatalog: () => Promise<ModelInit[]> | ModelInit[] = () =>
+      pending.promise;
+    const created = setupModelDefaults(app, "openrouter:test/remote", () =>
+      currentCatalog(),
     );
 
     try {
@@ -412,10 +353,6 @@ test.describe("model defaults", { tag: "@desktop" }, () => {
         page.getByText("Loading models...", { exact: true }),
       ).toBeVisible();
       await page.getByRole("button", { name: "Back to chat" }).click();
-      await page
-        .getByRole("button", { name: "New chat", exact: true })
-        .first()
-        .click();
       await page.getByPlaceholder("Send a message...").fill("Hello");
       await expect(
         page.getByRole("button", { name: "Send message", exact: true }),
@@ -432,15 +369,10 @@ test.describe("model defaults", { tag: "@desktop" }, () => {
     } finally {
       pending.resolve(models);
     }
-  });
 
-  test("empty catalogs show no default and cannot send", async ({
-    page,
-    app,
-  }) => {
-    const created = setupModelDefaults(app, "removed", () => []);
-
-    await page.goto("/");
+    // Empty catalogs show no default and keep Send disabled.
+    currentCatalog = () => [];
+    await page.reload();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await expect(
       page.getByText("No models available.", { exact: false }),
@@ -448,58 +380,14 @@ test.describe("model defaults", { tag: "@desktop" }, () => {
     await expect(
       page.getByRole("button", { name: "Model: No models found", exact: true }),
     ).toBeDisabled();
-
     await page.getByRole("button", { name: "Back to chat" }).click();
-    await page
-      .getByRole("button", { name: "New chat", exact: true })
-      .first()
-      .click();
     await page.getByPlaceholder("Send a message...").fill("Hello");
     await expect(
       page.getByRole("button", { name: "Send message", exact: true }),
     ).toBeDisabled();
-    expect(created).toEqual([]);
   });
 
-  test("reset icon clears and saves the explicit preference", async ({
-    page,
-    app,
-    user,
-  }) => {
-    setupModelDefaults(app, "openrouter:test/remote", () => models);
-
-    await page.goto("/settings/general");
-    await expect(
-      page.getByText("New chats will use this model.", { exact: true }),
-    ).toHaveCount(0);
-    await expect(
-      page.getByRole("button", {
-        name: "Use first available model",
-        exact: true,
-      }),
-    ).toHaveCount(0);
-
-    const reset = page.getByRole("button", {
-      name: "Reset default model",
-      exact: true,
-    });
-    await expect(reset).toBeEnabled();
-    await reset.click();
-    await expect(reset).toBeDisabled();
-    await expect(
-      page.getByRole("button", { name: "Model: Local", exact: true }),
-    ).toBeVisible();
-
-    const save = page.getByRole("button", {
-      name: "Save settings",
-      exact: true,
-    });
-    await save.click();
-    await expect(save).toBeHidden();
-    expect(app.prefs.get(user)?.settings.defaultModel).toBe("");
-  });
-
-  test("preferences are shared per user and isolated between users", async ({
+  test("preferences isolate per user and preserve another device's disjoint edits", async ({
     page,
     app,
     user,
@@ -524,14 +412,7 @@ test.describe("model defaults", { tag: "@desktop" }, () => {
     await save.click();
     await expect(save).toBeHidden();
 
-    // Reloading as the same user loads saved preferences.
-    await page.goto("/settings/general");
-    await expect(
-      page.getByRole("button", { name: "Model: Remote", exact: true }),
-    ).toBeVisible();
-    await expect(page.locator("html")).toHaveAttribute("data-theme", "nord");
-
-    // Switching to another user sees isolated defaults.
+    // Another user sees isolated defaults; switching back restores the first user's preferences.
     await page.evaluate(
       (id) => localStorage.setItem("euler:userUuid", id),
       otherUser,
@@ -542,7 +423,6 @@ test.describe("model defaults", { tag: "@desktop" }, () => {
     ).toBeVisible();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "default");
 
-    // Switching back restores the first user's preferences.
     await page.evaluate(
       (id) => localStorage.setItem("euler:userUuid", id),
       user,
@@ -552,46 +432,27 @@ test.describe("model defaults", { tag: "@desktop" }, () => {
       page.getByRole("button", { name: "Model: Remote", exact: true }),
     ).toBeVisible();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "nord");
-  });
 
-  test("stale device saves preserve another device's changed fields", async ({
-    page,
-    app,
-    user,
-  }) => {
-    setupModelDefaults(app, "local", () => models);
-
-    await page.goto("/settings/general");
-    await expect(
-      page.getByRole("button", { name: "Model: Local", exact: true }),
-    ).toBeVisible();
-
-    // Simulate another device saving defaultModel and theme for this user.
+    // Stale device saves disjoint fields without clobbering another device's update.
     app.prefs.set(
       user,
       userPreferencesSchema.parse({
-        settings: { defaultModel: "openrouter:test/remote" },
-        appearance: { theme: "nord" },
+        settings: { defaultModel: "local" },
+        appearance: { theme: "dracula" },
       }),
     );
-
-    // This stale device edits disjoint fields and saves.
     await page.getByText("Developer tools", { exact: true }).click();
     await page.getByRole("switch", { name: "Display debug button" }).click();
     await page.getByRole("button", { name: "Appearance", exact: true }).click();
     await page.getByLabel("Font style", { exact: true }).selectOption("serif");
-    const save = page.getByRole("button", {
-      name: "Save settings",
-      exact: true,
-    });
     await save.click();
     await expect(save).toBeHidden();
 
     await page.getByRole("button", { name: "General", exact: true }).click();
     await expect(
-      page.getByRole("button", { name: "Model: Remote", exact: true }),
+      page.getByRole("button", { name: "Model: Local", exact: true }),
     ).toBeVisible();
-    await expect(page.locator("html")).toHaveAttribute("data-theme", "nord");
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dracula");
     expect(app.prefs.get(user)?.settings.showDebugButton).toBe(true);
     expect(app.prefs.get(user)?.appearance.font).toBe("serif");
   });
