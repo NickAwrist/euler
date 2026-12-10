@@ -11,7 +11,14 @@ import {
   type ModelCatalog,
   PublisherModelsSchema,
 } from "../../../src/gen/euler/v1/providers_pb";
-import { modelClient, providerClient } from "../../lib/rpc";
+import { setModelFavorite } from "../../persist/models";
+import {
+  loadModelCatalog,
+  removeCatalogPublisher,
+  setCatalogModelEnabled,
+  setCatalogSubscription,
+  trackCatalogPublisher,
+} from "../../persist/openRouter";
 
 export type CatalogSettings = ModelCatalog;
 export type Publisher = CatalogPublisher;
@@ -97,7 +104,7 @@ async function sendChange(
   const { publisherId } = operation;
   switch (operation.kind) {
     case "add-model":
-      await providerClient.setCatalogModelEnabled({
+      await setCatalogModelEnabled({
         provider,
         route: operation.route,
         enabled: true,
@@ -105,31 +112,31 @@ async function sendChange(
       await load();
       break;
     case "enabled":
-      await providerClient.setCatalogModelEnabled({
+      await setCatalogModelEnabled({
         provider,
         route: operation.route,
         enabled: operation.value,
       });
       break;
     case "favorite":
-      await modelClient.setFavorite({
+      await setModelFavorite({
         provider,
         modelId: operation.route,
         favorite: operation.value,
       });
       break;
     case "subscription":
-      await providerClient.setCatalogSubscription({
+      await setCatalogSubscription({
         provider,
         publisherId,
         subscribed: operation.value,
       });
       break;
     case "track":
-      await providerClient.trackCatalogPublisher({ provider, publisherId });
+      await trackCatalogPublisher(provider, publisherId);
       break;
     case "remove":
-      await providerClient.removeCatalogPublisher({ provider, publisherId });
+      await removeCatalogPublisher(provider, publisherId);
       break;
   }
 }
@@ -143,10 +150,7 @@ export function useGatewayCatalog(
   const load = useCallback(
     async (force = false) => {
       setError(null);
-      const { catalog } = force
-        ? await providerClient.refreshModelCatalog({ provider })
-        : await providerClient.getModelCatalog({ provider });
-      setData(catalog ?? null);
+      setData(await loadModelCatalog(provider, force));
     },
     [provider],
   );

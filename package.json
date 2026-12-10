@@ -9,7 +9,7 @@
     "dev:ui": "vite",
     "build": "vite build",
     "start": "bun run src/server.ts",
-    "lint": "biome check . && bun scripts/proto-check.ts",
+    "lint": "biome check . && bun scripts/proto-check.ts && bun scripts/check-conventions.ts",
     "format": "biome format --write .",
     "check": "biome check --write .",
     "test": "bun test",

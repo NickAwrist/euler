@@ -8,7 +8,14 @@
  *
  *   bun run ios:icons
  */
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import {
   BRAIN_CENTER_FISSURE_PATH,
@@ -136,8 +143,54 @@ function writeFolder(
   }
 }
 
+function formatJson(value: unknown): string {
+  return `${JSON.stringify(value, null, 2)}\n`;
+}
+
 function writeJson(path: string, value: unknown) {
-  writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
+  writeFileSync(path, formatJson(value));
+}
+
+function expectedFolderFiles(
+  images: { name: string; svg: string; template: boolean }[],
+): Map<string, string> {
+  const files = new Map<string, string>();
+  files.set(
+    "Contents.json",
+    formatJson({ info: { author: "xcode", version: 1 } }),
+  );
+  for (const image of images) {
+    files.set(`${image.name}.imageset/${image.name}.svg`, image.svg);
+    files.set(
+      `${image.name}.imageset/Contents.json`,
+      formatJson({
+        images: [{ filename: `${image.name}.svg`, idiom: "universal" }],
+        info: { author: "xcode", version: 1 },
+        properties: {
+          ...(image.template
+            ? { "template-rendering-intent": "template" }
+            : {}),
+          "preserves-vector-representation": true,
+        },
+      }),
+    );
+  }
+  return files;
+}
+
+function actualFolderFiles(dir: string, prefix = ""): Map<string, string> {
+  const files = new Map<string, string>();
+  if (!existsSync(dir)) return files;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      for (const [k, v] of actualFolderFiles(full, rel)) files.set(k, v);
+    } else if (entry.isFile()) {
+      files.set(rel, readFileSync(full, "utf8"));
+    }
+  }
+  return files;
 }
 
 /** The web's BrainTierIcon for each tier the app shows. */
@@ -156,20 +209,64 @@ function brain(tier: "off" | "low" | "medium" | "high"): string {
   );
 }
 
-writeFolder(
-  "Providers",
-  icons.map((icon) => ({
-    name: `provider-${icon.name}`,
-    svg: forCoreSvg(readFileSync(join(root, icon.source), "utf8")),
-    template: icon.template,
-  })),
-);
-writeFolder(
-  "Thinking",
-  (["off", "low", "medium", "high"] as const).map((tier) => ({
-    name: `brain-${tier}`,
-    svg: brain(tier),
-    template: true,
-  })),
-);
-console.log(`Wrote ${icons.length} provider icons and 4 brains to ${assets}`);
+function buildFolders(repoRoot = root) {
+  return [
+    {
+      folder: "Providers",
+      images: icons.map((icon) => ({
+        name: `provider-${icon.name}`,
+        svg: forCoreSvg(readFileSync(join(repoRoot, icon.source), "utf8")),
+        template: icon.template,
+      })),
+    },
+    {
+      folder: "Thinking",
+      images: (["off", "low", "medium", "high"] as const).map((tier) => ({
+        name: `brain-${tier}`,
+        svg: brain(tier),
+        template: true,
+      })),
+    },
+  ];
+}
+
+export function checkIosIcons(repoRoot = root): string[] {
+  const assetRoot = join(repoRoot, "ios/Euler/Assets.xcassets");
+  const issues: string[] = [];
+  for (const { folder, images } of buildFolders(repoRoot)) {
+    const expected = expectedFolderFiles(images);
+    const actual = actualFolderFiles(join(assetRoot, folder));
+    for (const [path, content] of expected) {
+      if (actual.get(path) !== content) {
+        issues.push(
+          `ios/Euler/Assets.xcassets/${folder}/${path} is out of date (run bun run ios:icons)`,
+        );
+      }
+    }
+    for (const path of actual.keys()) {
+      if (!expected.has(path)) {
+        issues.push(
+          `ios/Euler/Assets.xcassets/${folder}/${path} is stale (run bun run ios:icons)`,
+        );
+      }
+    }
+  }
+  return issues;
+}
+
+if (import.meta.main) {
+  if (process.argv.includes("--check")) {
+    const issues = checkIosIcons();
+    if (issues.length > 0) {
+      for (const issue of issues) console.error(`[ios-icons] ${issue}`);
+      process.exit(1);
+    }
+  } else {
+    for (const { folder, images } of buildFolders()) {
+      writeFolder(folder, images);
+    }
+    console.log(
+      `Wrote ${icons.length} provider icons and 4 brains to ${assets}`,
+    );
+  }
+}

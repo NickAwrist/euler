@@ -3,6 +3,7 @@ import type {
   ImageProvider,
 } from "../../src/gen/euler/v1/preferences_pb";
 import type {
+  ApiKeyProvider,
   ImageModel,
   OllamaContextWindow,
 } from "../../src/gen/euler/v1/providers_pb";
@@ -56,4 +57,20 @@ export async function loadImageModels(
     refresh,
   });
   return { models: response.models, error: response.error };
+}
+
+export async function getApiKeyState(provider: ApiKeyProvider) {
+  return (await providerClient.getApiKey({ provider })).state;
+}
+
+export async function saveApiKey(provider: ApiKeyProvider, apiKey: string) {
+  return (await providerClient.setApiKey({ provider, apiKey })).state;
+}
+
+export async function checkOllamaHealth(): Promise<boolean> {
+  return (await providerClient.getOllamaHealth({})).connected;
+}
+
+export async function loadOllamaConfig() {
+  return providerClient.getOllamaConfig({});
 }

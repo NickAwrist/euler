@@ -1,5 +1,5 @@
 import { type MutableRefObject, useCallback } from "react";
-import { debugClient } from "../../lib/rpc";
+import { previewPrompt } from "../../persist/debug";
 import { fetchSession } from "../../persist/sessions";
 import { buildRunMetadata } from "../../persist/userSettings";
 import type { UserSettings } from "../../persist/userSettings";
@@ -18,7 +18,7 @@ async function loadDebugData(
   const metadata = buildRunMetadata(settings);
 
   const [{ systemPrompt }, stored] = await Promise.all([
-    debugClient.previewPrompt({ metadata, message }),
+    previewPrompt({ metadata, message }),
     fetchSession(sessionId),
   ]);
   return {

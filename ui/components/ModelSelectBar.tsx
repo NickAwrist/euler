@@ -5,8 +5,8 @@ import {
   ModelProvider as Provider,
 } from "../../src/gen/euler/v1/models_pb";
 import { navigate } from "../lib/navigation";
-import { modelClient } from "../lib/rpc";
 import { setKeyPending, whileRunning } from "../lib/whileRunning";
+import { setModelFavorite } from "../persist/models";
 import { cx } from "../styles";
 import type { ModelOption } from "../types";
 import { AnchoredPopover } from "./AnchoredPopover";
@@ -405,7 +405,7 @@ export function ModelSelectBar({
                         setKeyPending(setFavoritePending, model.id),
                         async () => {
                           try {
-                            await modelClient.setFavorite({
+                            await setModelFavorite({
                               provider: model.provider,
                               modelId,
                               favorite,

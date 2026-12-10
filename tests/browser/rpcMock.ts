@@ -152,7 +152,7 @@ function decodeRequest(method: DescMethod, request: Request) {
 export async function mockRpc(
   page: Page,
   mocks: RpcMock[],
-  options: { empty?: boolean } = {},
+  options: { empty?: boolean; fallback?: RpcFailure } = {},
 ) {
   const handlers = new Map(
     mocks.map((mock) => [
@@ -172,11 +172,13 @@ export async function mockRpc(
     };
     const result = handler
       ? await handler(decodeRequest(method, request), context)
-      : options.empty
-        ? method.methodKind === "unary"
-          ? {}
-          : []
-        : undefined;
+      : options.fallback
+        ? options.fallback
+        : options.empty
+          ? method.methodKind === "unary"
+            ? {}
+            : []
+          : undefined;
     if (result === undefined) return route.fallback();
     if (result instanceof RpcFailure)
       return route.fulfill({
