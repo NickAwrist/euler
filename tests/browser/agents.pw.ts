@@ -1,17 +1,13 @@
 import { expect, test } from "@playwright/test";
+import { RpcFailure, mockRpc } from "./rpcMock";
 import { mockUserPreferences } from "./userPreferencesFixture";
 
 test("session loading: interrupted agents show their reason and fixed model", async ({
   page,
 }, testInfo) => {
-  await page.route("**/api/**", (route) =>
-    route.fulfill({
-      status: 503,
-      json: {
-        error: { code: "INTERNAL_ERROR", message: "Fixture: no backend" },
-      },
-    }),
-  );
+  await mockRpc(page, [], {
+    fallback: new RpcFailure("unavailable", "Fixture: no backend"),
+  });
   await page.setViewportSize({ width: 390, height: 844 });
   await mockUserPreferences(page);
   await page.goto("/dev/agents");

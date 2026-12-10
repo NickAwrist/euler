@@ -7,8 +7,8 @@ import {
   UsageSortRule_Column,
 } from "../../../src/gen/euler/v1/usage_pb";
 import type { SortColumn } from "../../../src/usage";
-import { usageClient } from "../../lib/rpc";
 import { toMillis } from "../../lib/timestamps";
+import { fetchUsage } from "../../persist/usage";
 import { BackToChatButton } from "../BackToChatButton";
 import { ModelLabel } from "../ModelLabel";
 import { RefreshButton } from "../RefreshButton";
@@ -47,22 +47,21 @@ export function UsagePage({ onBack }: { onBack: () => void }) {
     const controller = new AbortController();
     setLoading(true);
     setError("");
-    usageClient
-      .getUsage(
-        {
-          days,
-          grouping:
-            grouping === "hour" ? UsageGrouping.HOUR : UsageGrouping.MODEL,
-          sorting: sorting.map((rule) => ({
-            column: SORT_COLUMNS[rule.column],
-            descending: rule.direction === "descending",
-          })),
-          page,
-          asOf: timestampFromMs(asOf),
-          providers: selected,
-        },
-        { signal: controller.signal },
-      )
+    fetchUsage(
+      {
+        days,
+        grouping:
+          grouping === "hour" ? UsageGrouping.HOUR : UsageGrouping.MODEL,
+        sorting: sorting.map((rule) => ({
+          column: SORT_COLUMNS[rule.column],
+          descending: rule.direction === "descending",
+        })),
+        page,
+        asOf: timestampFromMs(asOf),
+        providers: selected,
+      },
+      controller.signal,
+    )
       .then((result) => {
         if (!controller.signal.aborted) {
           setData(result);

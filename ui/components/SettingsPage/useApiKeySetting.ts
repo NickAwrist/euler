@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { ApiKeyProvider } from "../../../src/gen/euler/v1/providers_pb";
-import { providerClient } from "../../lib/rpc";
+import { getApiKeyState, saveApiKey } from "../../persist/services";
 
 /** Reads and updates a server-held API key without exposing its value. */
 export function useApiKeySetting(provider: ApiKeyProvider) {
@@ -11,9 +11,8 @@ export function useApiKeySetting(provider: ApiKeyProvider) {
 
   useEffect(() => {
     let active = true;
-    void providerClient
-      .getApiKey({ provider })
-      .then(({ state }) => {
+    void getApiKeyState(provider)
+      .then((state) => {
         if (!active) return;
         setHasKey(state?.hasKey ?? false);
         setEnvironmentManaged(state?.environmentManaged ?? false);
@@ -31,7 +30,7 @@ export function useApiKeySetting(provider: ApiKeyProvider) {
 
   const save = useCallback(
     async (apiKey: string) => {
-      const { state } = await providerClient.setApiKey({ provider, apiKey });
+      const state = await saveApiKey(provider, apiKey);
       setHasKey(state?.hasKey ?? false);
     },
     [provider],

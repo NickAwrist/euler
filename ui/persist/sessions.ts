@@ -4,7 +4,11 @@ import type {
   SessionSummary,
   SessionWorkspace,
 } from "../../src/gen/euler/v1/sessions_pb";
-import type { WorkspaceFile } from "../../src/gen/euler/v1/workspace_pb";
+import type {
+  ArtifactEntry,
+  ArtifactPreview,
+  WorkspaceFile,
+} from "../../src/gen/euler/v1/workspace_pb";
 import { isNotFound, sessionClient, workspaceClient } from "../lib/rpc";
 
 /** The user's chats, most recently updated first. */
@@ -124,4 +128,23 @@ export async function revealWorkspaceFile(
   path: string,
 ): Promise<void> {
   await workspaceClient.revealFile({ sessionId, path });
+}
+
+export async function listWorkspaceArtifacts(
+  sessionId: string,
+  path: string,
+  signal?: AbortSignal,
+): Promise<ArtifactEntry[]> {
+  return (await workspaceClient.listArtifacts({ sessionId, path }, { signal }))
+    .entries;
+}
+
+export async function previewWorkspaceArtifact(
+  sessionId: string,
+  path: string,
+  signal?: AbortSignal,
+): Promise<ArtifactPreview> {
+  return (
+    await workspaceClient.previewArtifact({ sessionId, path }, { signal })
+  ).preview!;
 }

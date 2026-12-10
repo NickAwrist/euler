@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ListModelsResponse } from "../../../src/gen/euler/v1/models_pb";
 import { OllamaContextWindow } from "../../../src/gen/euler/v1/providers_pb";
-import { modelClient, providerClient } from "../../lib/rpc";
+import { listModels } from "../../persist/models";
+import { checkOllamaHealth, loadOllamaConfig } from "../../persist/services";
 import type { ModelOption } from "../../types";
 import { OLLAMA_HEALTH_POLL_MS } from "./constants";
 
@@ -23,8 +24,7 @@ export function useOllamaConnection() {
 
   const fetchOllamaHealth = useCallback(async () => {
     try {
-      const { connected } = await providerClient.getOllamaHealth({});
-      setOllamaConnected(connected);
+      setOllamaConnected(await checkOllamaHealth());
     } catch {
       setOllamaConnected(false);
     }
@@ -45,7 +45,7 @@ export function useOllamaConnection() {
   const refreshOllamaModels = useCallback(async (cached = false) => {
     const requestId = ++modelRequestId.current;
     try {
-      const data = await modelClient.listModels({ cachedCatalog: cached });
+      const data = await listModels(cached);
       if (requestId !== modelRequestId.current) return;
       setModelsLoadError(null);
       setChatgptCatalogError(chatgptCatalogErrorOf(data));
@@ -74,9 +74,7 @@ export function useOllamaConnection() {
     let cancelled = false;
     (async () => {
       try {
-        const { config, contextWindow } = await providerClient.getOllamaConfig(
-          {},
-        );
+        const { config, contextWindow } = await loadOllamaConfig();
         if (cancelled) return;
         if (config) setOllamaHost(config.host);
         if (contextWindow) setOllamaContextWindow(contextWindow);
