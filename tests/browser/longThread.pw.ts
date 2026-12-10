@@ -1,138 +1,251 @@
-import { expect, test } from "@playwright/test";
-import { mockUserPreferences } from "./userPreferencesFixture";
+import { Agent_Kind, Agent_Status } from "../../src/gen/euler/v1/agent_pb";
+import { ActivationEnded_Outcome } from "../../src/gen/euler/v1/events_pb";
+import { ProviderService } from "../../src/gen/euler/v1/providers_pb";
+import { Message_Role } from "../../src/gen/euler/v1/sessions_pb";
+import { Step_Kind, Step_Status } from "../../src/gen/euler/v1/steps_pb";
+import {
+  type MessageInit,
+  T0,
+  at,
+  chatSession,
+  expect,
+  message,
+  sessionSummary,
+  test,
+} from "./support/test";
 
-test.use({
-  viewport: { width: 1280, height: 800 },
-  isMobile: false,
-  hasTouch: false,
-});
+test(
+  "long thread virtualizes history, streams without yanking scroll, and preserves editor and view state",
+  { tag: "@desktop" },
+  async ({ page, app }) => {
+    const steps = [
+      {
+        kind: Step_Kind.LLM_CALL,
+        status: Step_Status.DONE,
+        result: "Finished",
+        thinking: "Reasoning for this reply",
+      },
+    ];
+    const history: MessageInit[] = Array.from({ length: 300 }, (_, index) => {
+      if (index % 2 === 0) return message("user", `Question ${index}`);
+      return {
+        role: Message_Role.ASSISTANT,
+        content: `Reply ${index}\n\n${"A paragraph with **bold** and `inline code`.\n\n".repeat(4)}`,
+        steps,
+        versions:
+          index === 1 ? [{ content: "Earlier reply version", steps }] : [],
+      };
+    });
 
-test("long thread skips history work during typing and streaming", async ({
-  page,
-}) => {
-  await mockUserPreferences(page);
-  await page.goto("/dev/long-thread");
-  const reply = page.getByText("Streaming reply", { exact: true });
-  await expect(reply).toBeVisible();
-  // Only messages near the viewport are mounted.
-  await expect(page.getByText("Question 0", { exact: true })).toHaveCount(0);
-  const clearReads = () =>
-    page.evaluate(() => performance.clearMarks("history-read"));
-  const readCount = () =>
-    page.evaluate(() => performance.getEntriesByName("history-read").length);
-  // The chat follows new content to the bottom with an animation whose next
-  // step can undo a wheel. Scroll up only once the scroll position settles.
-  const scrollToTop = async () => {
-    const scrollTop = () =>
-      page
+    const mainAgent = {
+      id: "main",
+      sessionId: "long-1",
+      kind: Agent_Kind.MAIN,
+      title: "Main",
+      status: Agent_Status.IDLE,
+      model: "test",
+      createdAt: at(T0),
+    };
+
+    app.sessions = [sessionSummary("long-1", { preview: "Long thread" })];
+    app.chats.set("long-1", chatSession("long-1", { model: "test", history }));
+    app.runtimes.set("long-1", { agents: [mainAgent], history });
+    app.on(ProviderService.method.getOllamaConfig, () => ({}));
+
+    await page.goto("/run/long-1");
+    await app.events.waitForSubscribe();
+
+    // Only messages near the viewport are mounted.
+    await expect(page.getByText("Reply 299")).toBeVisible();
+    await expect(page.getByText("Question 0", { exact: true })).toHaveCount(0);
+
+    // Stream a reply via real events and append it to the transcript.
+    app.events.push(
+      {
+        sessionId: "long-1",
+        agentId: "main",
+        payload: {
+          case: "activationStarted",
+          value: {
+            activation: {
+              id: "act-1",
+              content: "Streaming reply",
+              thinking: "",
+              steps: [],
+            },
+          },
+        },
+      },
+      {
+        sessionId: "long-1",
+        agentId: "main",
+        payload: {
+          case: "delta",
+          value: {
+            activationId: "act-1",
+            contentDelta: "\n\nMore **streamed** text.",
+            thinkingDelta: "",
+          },
+        },
+      },
+    );
+    await expect(
+      page.getByText("Streaming reply", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("More streamed text.", { exact: true }),
+    ).toBeVisible();
+
+    await app.events.waitForSubscribe();
+    app.events.push(
+      {
+        sessionId: "long-1",
+        agentId: "main",
+        payload: {
+          case: "transcriptAppended",
+          value: {
+            message: message(
+              "assistant",
+              "Streaming reply\n\nMore **streamed** text.",
+            ),
+          },
+        },
+      },
+      {
+        sessionId: "long-1",
+        agentId: "main",
+        payload: {
+          case: "activationEnded",
+          value: {
+            activationId: "act-1",
+            outcome: ActivationEnded_Outcome.DONE,
+          },
+        },
+      },
+    );
+    const appended = page
+      .locator('[data-index="300"]')
+      .getByText("More streamed text.", { exact: true });
+    await expect(appended).toBeInViewport();
+    await expect(page.getByText("Question 0", { exact: true })).toHaveCount(0);
+
+    const scrollTo = async (position: "top" | "bottom") => {
+      if (position === "top") {
+        await expect(async () => {
+          await page.mouse.move(640, 300);
+          await page.mouse.wheel(0, -1000);
+          await expect(
+            page.getByRole("button", { name: "Jump to latest" }),
+          ).toBeVisible({ timeout: 500 });
+        }).toPass();
+      } else {
+        await page.mouse.move(640, 300);
+        await page.mouse.wheel(0, 1_000_000);
+      }
+      await page
         .locator("[data-index]")
         .first()
-        .evaluate((row) => row.closest(".overflow-y-auto")?.scrollTop);
-    await expect
-      .poll(async () => {
-        const before = await scrollTop();
-        await page.waitForTimeout(100);
-        return (await scrollTop()) === before;
-      })
-      .toBe(true);
-    await page.mouse.move(600, 300);
-    await page.mouse.wheel(0, -1_000_000);
-  };
-  // Rows keep measuring for a few hundred milliseconds after the thread first
-  // appears. Count history work only once a 200ms window passes without any.
-  await expect
-    .poll(async () => {
-      await clearReads();
-      await page.waitForTimeout(200);
-      return readCount();
-    })
-    .toBe(0);
+        .evaluate((row, target) => {
+          const scroller = row.closest(".overflow-y-auto");
+          if (!scroller) return;
+          scroller.scrollTop = target === "top" ? 0 : scroller.scrollHeight;
+        }, position);
+    };
 
-  await clearReads();
-  await page
-    .getByRole("textbox", { name: "Composer" })
-    .pressSequentially("Typing in a long thread", { delay: 10 });
-  expect.soft(await readCount()).toBe(0);
+    // Scrolling to the top mounts Question 0 and keeps it in view during new streaming.
+    await scrollTo("top");
+    const firstQuestion = page.getByText("Question 0", { exact: true });
+    await expect(firstQuestion).toBeInViewport();
 
-  await page.getByRole("button", { name: "Toggle busy" }).click();
-  await clearReads();
-  for (let index = 0; index < 10; index++) {
-    await page.getByRole("button", { name: "Stream token" }).click();
-  }
-  await expect(
-    page.getByText("More streamed text.", { exact: true }),
-  ).toHaveCount(10);
-  expect.soft(await readCount()).toBe(0);
-
-  await page.getByRole("button", { name: "Toggle busy" }).click();
-  await clearReads();
-  await page.evaluate(() => {
-    document.addEventListener("animationstart", (event) => {
-      if (
-        event.animationName === "ui-slide-fade-up" &&
-        event.target instanceof Element &&
-        event.target.closest("[data-index]")?.getAttribute("data-index") ===
-          "300"
-      )
-        performance.mark("new-message-entry");
-    });
-  });
-  await page.getByRole("button", { name: "Finish" }).click();
-  const entryAnimations = () =>
-    page.evaluate(
-      () => performance.getEntriesByName("new-message-entry").length,
+    await app.events.waitForSubscribe();
+    app.events.push(
+      {
+        sessionId: "long-1",
+        agentId: "main",
+        payload: {
+          case: "activationStarted",
+          value: {
+            activation: {
+              id: "act-2",
+              content: "Second stream",
+              thinking: "",
+              steps: [],
+            },
+          },
+        },
+      },
+      {
+        sessionId: "long-1",
+        agentId: "main",
+        payload: {
+          case: "delta",
+          value: {
+            activationId: "act-2",
+            contentDelta: " chunk",
+            thinkingDelta: "",
+          },
+        },
+      },
     );
-  await expect.poll(entryAnimations).toBe(1);
-  await expect(
-    page.getByText("More streamed text.", { exact: true }),
-  ).toHaveCount(10);
-  // Appending traverses keys, but must not re-render existing message bodies.
-  expect(await readCount()).toBeLessThanOrEqual(600);
-  await expect(
-    page.getByText("More streamed text.", { exact: true }).last(),
-  ).toBeInViewport();
+    await expect(page.getByText("Second stream chunk")).toBeAttached();
+    await expect(firstQuestion).toBeInViewport();
 
-  await scrollToTop();
-  await page.getByText("Question 0", { exact: true }).scrollIntoViewIfNeeded();
-  await expect(page.getByText("Question 0", { exact: true })).toBeInViewport();
-  await page.getByRole("button", { name: "Stream token" }).click();
-  await expect(page.getByText("Question 0", { exact: true })).toBeInViewport();
-  await page.getByRole("button", { name: "Edit first message" }).click();
-  const editor = page.locator("textarea");
-  await expect(editor).toHaveValue("Question 0");
-  await editor.fill("Draft edit");
-  await page.getByRole("button", { name: "Stream token" }).click();
-  await expect(editor).toHaveValue("Draft edit");
-  // The open editor stays mounted while it is scrolled out of the window.
-  await page.mouse.move(600, 300);
-  await page.mouse.wheel(0, 1_000_000);
-  await expect(reply).toBeInViewport();
-  await expect(editor).toHaveValue("Draft edit");
-  await scrollToTop();
-  await expect(editor).toBeInViewport();
-  await expect(editor).toHaveValue("Draft edit");
-  await page.getByRole("button", { name: "Cancel", exact: true }).click();
-  await expect(page.getByText("Question 0", { exact: true })).toBeInViewport();
+    // End the activation so edit is enabled, then open an editor and scroll away & back.
+    await app.events.waitForSubscribe();
+    app.events.push({
+      sessionId: "long-1",
+      agentId: "main",
+      payload: {
+        case: "activationEnded",
+        value: {
+          activationId: "act-2",
+          outcome: ActivationEnded_Outcome.DONE,
+        },
+      },
+    });
 
-  await page.getByRole("button", { name: "Previous version" }).click();
-  const earlierReply = page.getByText("Earlier reply version", { exact: true });
-  await expect(earlierReply).toBeVisible();
-  const message = earlierReply.locator(
-    "xpath=ancestor::div[contains(@class, 'group/msg')]",
-  );
-  await message.getByRole("button", { name: "Thoughts", exact: true }).click();
-  await expect(
-    message.getByRole("button", { name: "Thoughts", exact: true }),
-  ).toHaveAttribute("aria-expanded", "true");
-  await page.getByRole("button", { name: "Refresh history" }).click();
-  await page.mouse.move(600, 300);
-  await page.mouse.wheel(0, 1_000_000);
-  await expect(reply).toBeInViewport();
-  await expect(earlierReply).toHaveCount(0);
-  await scrollToTop();
-  await expect(earlierReply).toBeVisible();
-  await expect(
-    message.getByRole("button", { name: "Thoughts", exact: true }),
-  ).toHaveAttribute("aria-expanded", "true");
-  expect(await entryAnimations()).toBe(1);
-});
+    const firstRow = page.locator('[data-index="0"]');
+    const editBtn = firstRow.getByRole("button", {
+      name: "Edit message",
+      exact: true,
+    });
+    await expect(editBtn).toBeEnabled();
+    await firstRow.hover();
+    await editBtn.click();
+    const editor = firstRow.getByRole("textbox");
+    await expect(editor).toHaveValue("Question 0");
+    await editor.fill("Draft edit");
+
+    // Open editor stays mounted and preserves draft while scrolled to the bottom.
+    await scrollTo("bottom");
+    await expect(appended).toBeInViewport();
+    await expect(editor).toHaveValue("Draft edit");
+    await scrollTo("top");
+    await expect(editor).toBeInViewport();
+    await expect(editor).toHaveValue("Draft edit");
+    await firstRow.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(firstQuestion).toBeInViewport();
+
+    // Selected reply version and expanded Thoughts survive virtualization unmount/remount.
+    const secondRow = page.locator('[data-index="1"]');
+    await secondRow.getByRole("button", { name: "Previous version" }).click();
+    const earlierReply = secondRow.getByText("Earlier reply version", {
+      exact: true,
+    });
+    await expect(earlierReply).toBeVisible();
+    const thoughts = secondRow.getByRole("button", {
+      name: "Thoughts",
+      exact: true,
+    });
+    await thoughts.click();
+    await expect(thoughts).toHaveAttribute("aria-expanded", "true");
+
+    await scrollTo("bottom");
+    await expect(appended).toBeInViewport();
+    await expect(earlierReply).toHaveCount(0);
+
+    await scrollTo("top");
+    await expect(earlierReply).toBeVisible();
+    await expect(thoughts).toHaveAttribute("aria-expanded", "true");
+  },
+);

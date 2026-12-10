@@ -32,6 +32,11 @@ export interface SandboxExecution {
   cancel(): Promise<void>;
 }
 
+export interface SandboxRunner {
+  capability(): Promise<Capability>;
+  spawn(options: SandboxRunOptions): Promise<SandboxExecution>;
+}
+
 const DEFAULT_MAX_OUTPUT_BYTES = 2 * 1024 * 1024;
 
 /** Set once: the operating system cannot change while the server runs. */
@@ -44,7 +49,7 @@ const UNSUPPORTED_SYSTEM: Capability | undefined =
           "Shell tools are disabled because this operating system has no supported containment runner",
       };
 
-export class BubblewrapSandboxRunner {
+export class BubblewrapSandboxRunner implements SandboxRunner {
   private capabilityPromise?: Promise<Capability>;
 
   async capability(): Promise<Capability> {
@@ -332,4 +337,4 @@ export class BubblewrapSandboxRunner {
   }
 }
 
-export const sandboxRunner = new BubblewrapSandboxRunner();
+export const sandboxRunner: SandboxRunner = new BubblewrapSandboxRunner();

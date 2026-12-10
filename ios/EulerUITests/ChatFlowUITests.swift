@@ -1,9 +1,8 @@
 import XCTest
 
 /// End-to-end flows against the scripted fixture backend
-/// (tests/helpers/asyncFixture.ts in tool-permission mode), which needs no
-/// real model. Start it with:
-///   JOB_FIXTURE_PORT=5195 TOOL_PERMISSION_FIXTURE=1 bun tests/helpers/asyncFixture.ts
+/// (tests/fixture-server/main.ts), which needs no real model. Start it with:
+///   bun tests/fixture-server/main.ts --port 5195
 /// and set EULER_UI_SERVER when it runs elsewhere.
 @MainActor
 final class ChatFlowUITests: XCTestCase {

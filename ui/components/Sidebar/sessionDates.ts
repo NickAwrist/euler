@@ -40,11 +40,18 @@ export function groupSessionsByDate(
   return groups;
 }
 
-const relativeTime = new Intl.RelativeTimeFormat(undefined, {
+const defaultRelativeTime = new Intl.RelativeTimeFormat(undefined, {
   style: "short",
 });
 
-export function formatSessionTime(updatedAt: number, now: number): string {
+export function formatSessionTime(
+  updatedAt: number,
+  now: number,
+  locale?: string,
+): string {
+  const relativeTime = locale
+    ? new Intl.RelativeTimeFormat(locale, { style: "short" })
+    : defaultRelativeTime;
   const elapsed = Math.max(0, now - updatedAt);
   if (elapsed < MINUTE) return "Just now";
   if (elapsed < HOUR)
@@ -54,7 +61,7 @@ export function formatSessionTime(updatedAt: number, now: number): string {
   if (elapsed < 7 * DAY)
     return relativeTime.format(-Math.floor(elapsed / DAY), "day");
   const date = new Date(updatedAt);
-  return date.toLocaleDateString(undefined, {
+  return date.toLocaleDateString(locale, {
     month: "short",
     day: "numeric",
     year:

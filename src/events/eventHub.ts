@@ -63,8 +63,12 @@ export class EventHub {
     return (this.users.get(owner)?.subscribers.size ?? 0) > 0;
   }
   /** Calls `observer` with each event published from now on, as push does. */
-  observe(observer: Observer) {
+  observe(observer: Observer): () => void {
     this.observers.push(observer);
+    return () => {
+      const index = this.observers.indexOf(observer);
+      if (index !== -1) this.observers.splice(index, 1);
+    };
   }
   publish(owner: string, value: AgentEvent) {
     const state = this.user(owner);
@@ -103,7 +107,7 @@ export class EventHub {
       if (subscriber.bytes > MAX_PENDING_BYTES) subscriber.dropped = true;
       subscriber.wake?.();
     }
-    for (const observer of this.observers) observer(owner, value);
+    for (const observer of [...this.observers]) observer(owner, value);
   }
   /**
    * The owner's events after `afterSequence`: the buffered ones, or Resync when

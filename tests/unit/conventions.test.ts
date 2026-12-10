@@ -1,0 +1,183 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import {
+  checkBrowserTestConventions,
+  checkGenericUiPrimitives,
+  checkMarkdownLinks,
+  checkProtoServicesRegistered,
+  checkSafeStorageBoundary,
+  checkTestDeterminism,
+  checkUiRpcBoundary,
+  checkUiTypesReexports,
+} from "../../scripts/check-conventions";
+
+const tempDirs: string[] = [];
+
+function createTempRepo(files: Record<string, string>): string {
+  const root = mkdtempSync(join(tmpdir(), "euler-conventions-test-"));
+  tempDirs.push(root);
+  for (const [rel, content] of Object.entries(files)) {
+    const full = join(root, rel);
+    mkdirSync(dirname(full), { recursive: true });
+    writeFileSync(full, content);
+  }
+  return root;
+}
+
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe("repository convention checks", () => {
+  test("flags direct *Client imports from ui/lib/rpc outside ui/persist/", () => {
+    const root = createTempRepo({
+      "ui/components/Foo.tsx": `import { modelClient, withErrorMessage } from "../lib/rpc";\n`,
+      "ui/persist/models.ts": `import { modelClient } from "../lib/rpc";\n`,
+    });
+    const issues = checkUiRpcBoundary(root);
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toContain("ui/components/Foo.tsx");
+    expect(issues[0]).toContain("modelClient");
+  });
+
+  test("flags direct localStorage/sessionStorage calls outside ui/lib/safeStorage.ts", () => {
+    const root = createTempRepo({
+      "ui/hooks/useThing.ts": `const x = localStorage.getItem("k");\n`,
+      "ui/persist/thinking.ts":
+        "if (event.storageArea !== window.localStorage) return;\n",
+      "ui/lib/safeStorage.ts": `localStorage.setItem("k", "v");\n`,
+    });
+    const issues = checkSafeStorageBoundary(root);
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toContain("ui/hooks/useThing.ts");
+  });
+
+  test("flags ui/types modules missing from ui/types/index.ts", () => {
+    const root = createTempRepo({
+      "ui/types/index.ts": `export type { Foo } from "./foo";\n`,
+      "ui/types/foo.ts": "export type Foo = string;\n",
+      "ui/types/bar.ts": "export type Bar = number;\n",
+    });
+    const issues = checkUiTypesReexports(root);
+    expect(issues).toEqual([
+      "ui/types/bar.ts: not re-exported by ui/types/index.ts.",
+    ]);
+  });
+
+  test("flags domain imports inside generic UI primitives", () => {
+    const root = createTempRepo({
+      "ui/components/Button.tsx": `import { fetchSession } from "../persist/sessions";\n`,
+      "ui/components/Modal.tsx": `import { useEffect } from "react";\n`,
+    });
+    const issues = checkGenericUiPrimitives(root);
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toContain("ui/components/Button.tsx");
+  });
+
+  test("flags browser test anti-patterns and misplaced extensions", () => {
+    const root = createTempRepo({
+      "tests/browser/bad.pw.ts": [
+        `import { test } from "@playwright/test";`,
+        `await page.route("**/api/**", r => r.abort());`,
+        "await browser.newPage();",
+        `await page.screenshot({ path: "x.png" });`,
+        `await page.goto("/dev/settings");`,
+      ].join("\n"),
+      "tests/browser/wrong.test.ts": `test("x", () => {});\n`,
+      "tests/api/stray.pw.ts": `test("y", () => {});\n`,
+      "tests/browser/good.pw.ts": [
+        `import type { Page } from "@playwright/test";`,
+        `import { expect, test } from "./support/test";`,
+        `test("ok", { tag: "@desktop" }, async ({ page }: { page: Page }) => {`,
+        `  await page.goto("/");`,
+        "});",
+      ].join("\n"),
+    });
+    const issues = checkBrowserTestConventions(root);
+    expect(issues.some((i) => i.includes("support/test"))).toBe(true);
+    expect(issues.some((i) => i.includes("page.route"))).toBe(true);
+    expect(issues.some((i) => i.includes("browser.newPage"))).toBe(true);
+    expect(issues.some((i) => i.includes("page.screenshot"))).toBe(true);
+    expect(issues.some((i) => i.includes("/dev/"))).toBe(true);
+    expect(issues.some((i) => i.includes("tests/browser/wrong.test.ts"))).toBe(
+      true,
+    );
+    expect(issues.some((i) => i.includes("tests/api/stray.pw.ts"))).toBe(true);
+    expect(issues.some((i) => i.includes("good.pw.ts"))).toBe(false);
+  });
+
+  test("flags non-deterministic patterns, global fetch/module mocks, and unawaited expects", () => {
+    const root = createTempRepo({
+      "tests/unit/bad.test.ts": [
+        "await Bun.sleep(10);",
+        "const t = Date.now();",
+        "const d = new Date();",
+        "const r = Math.random();",
+        `const url = "http://127.0.0.1:5199";`,
+        `spyOn(globalThis, "fetch");`,
+        `mock.module("foo", () => ({}));`,
+        "const rt = new AgentRuntime();",
+        "expect(run()).rejects.toThrow();",
+      ].join("\n"),
+      "tests/api/bad.test.ts": `getDb().query("SELECT 1");\n`,
+      "tests/browser/bad.pw.ts": [
+        `import { expect, test } from "./support/test";`,
+        "await page.waitForTimeout(100);",
+        `expect(page.getByText("hi")).toBeVisible();`,
+      ].join("\n"),
+      "tests/unit/good.test.ts": [
+        "// Comment mentioning Date.now() and Bun.sleep(10) is ignored.",
+        "await expect(run()).rejects.toThrow();",
+        "const fixed = new Date(Date.UTC(2026, 0, 1));",
+      ].join("\n"),
+      "tests/linux/sandbox/ok.test.ts": "await Bun.sleep(50);\n",
+    });
+
+    const issues = checkTestDeterminism(root);
+    expect(issues.some((i) => i.includes("Bun.sleep"))).toBe(true);
+    expect(issues.some((i) => i.includes("Date.now"))).toBe(true);
+    expect(issues.some((i) => i.includes("new Date()"))).toBe(true);
+    expect(issues.some((i) => i.includes("Math.random"))).toBe(true);
+    expect(issues.some((i) => i.includes("hardcodes a TCP port"))).toBe(true);
+    expect(issues.some((i) => i.includes("globalThis.fetch"))).toBe(true);
+    expect(issues.some((i) => i.includes("mock.module"))).toBe(true);
+    expect(issues.some((i) => i.includes("AgentRuntime"))).toBe(true);
+    expect(issues.some((i) => i.includes("getDb()"))).toBe(true);
+    expect(issues.some((i) => i.includes("waitForTimeout"))).toBe(true);
+    expect(issues.filter((i) => i.includes("not awaited"))).toHaveLength(2);
+    expect(issues.some((i) => i.includes("good.test.ts"))).toBe(false);
+    expect(
+      issues.some((i) => i.includes("tests/linux/sandbox/ok.test.ts")),
+    ).toBe(false);
+  });
+
+  test("flags proto services missing from src/rpc/routes.ts", () => {
+    const root = createTempRepo({
+      "proto/euler/v1/widget.proto":
+        "service WidgetService {\n  rpc Ping(PingReq) returns (PingRes);\n}\n",
+      "src/rpc/routes.ts":
+        "export function registerServices(router: ConnectRouter) {}\n",
+    });
+    const issues = checkProtoServicesRegistered(root);
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toContain("WidgetService");
+  });
+
+  test("flags broken local markdown links while ignoring external URLs and code fences", () => {
+    const root = createTempRepo({
+      "README.md": [
+        "See [ok](docs/ok.md) and [missing](docs/nope.md) and [web](https://example.com).",
+        "```md",
+        "[ignored](docs/fenced.md)",
+        "```",
+      ].join("\n"),
+      "docs/ok.md": "# ok\n",
+    });
+    const issues = checkMarkdownLinks(root);
+    expect(issues).toEqual(['README.md: broken local link "docs/nope.md".']);
+  });
+});
