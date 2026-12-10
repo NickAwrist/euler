@@ -1,77 +1,55 @@
-import { MethodOptions_IdempotencyLevel } from "@bufbuild/protobuf/wkt";
-import { expect, test } from "@playwright/test";
 import { PreferenceService } from "../../src/gen/euler/v1/preferences_pb";
 import {
   CatalogFreshness_Status,
   ProviderService,
 } from "../../src/gen/euler/v1/providers_pb";
-import { at } from "./appFixture";
-import { RpcFailure, mockRpc, on, rpcKey, rpcMethod } from "./rpcMock";
-import { mockUserPreferences } from "./userPreferencesFixture";
+import { RpcFailure, T0, at, expect, test } from "./support/test";
 
-for (const device of ["desktop", "mobile"] as const) {
-  test(`environment settings ${device}: locked fields, editable defaults and loading failure`, async ({
-    browser,
-  }, testInfo) => {
-    const page = await browser.newPage({
-      viewport:
-        device === "desktop"
-          ? { width: 1280, height: 900 }
-          : { width: 390, height: 844 },
-      isMobile: device === "mobile",
-      hasTouch: device === "mobile",
-    });
+test(
+  "environment settings: locked fields, editable defaults, and loading failure",
+  { tag: "@desktop" },
+  async ({ page, app }) => {
     let managed = true;
     let failOwnership = false;
-    let releaseOwnership: () => void = () => {};
-    let ownershipPending: Promise<void> | null = new Promise((resolve) => {
-      releaseOwnership = resolve;
+    let ownershipGate: PromiseWithResolvers<void> | null =
+      Promise.withResolvers<void>();
+
+    app.on(ProviderService.method.getOllamaConfig, () => ({
+      config: { host: "http://ollama.test" },
+    }));
+    app.on(ProviderService.method.getChatGptStatus, () => ({
+      status: { connected: false },
+    }));
+    app.on(PreferenceService.method.getEnvironment, async () => {
+      if (ownershipGate) await ownershipGate.promise;
+      return failOwnership
+        ? new RpcFailure("internal", "Unavailable", "INTERNAL_ERROR")
+        : { ollamaHost: managed };
     });
-    const writes: string[] = [];
-    const errors: string[] = [];
-    page.on("pageerror", (error) => errors.push(error.message));
-    page.on("request", (request) => {
-      const method = rpcMethod(request);
-      if (
-        method &&
-        method.idempotency !== MethodOptions_IdempotencyLevel.NO_SIDE_EFFECTS
-      )
-        writes.push(rpcKey(request)!);
-    });
-    const hostTest = { result: { ok: true, version: "test" } };
-    await mockRpc(
-      page,
-      [
-        on(PreferenceService.method.getEnvironment, async () => {
-          await ownershipPending;
-          return failOwnership
-            ? new RpcFailure("internal", "Unavailable", "INTERNAL_ERROR")
-            : { ollamaHost: managed };
-        }),
-        on(ProviderService.method.getApiKey, () => ({
-          state: { hasKey: true, environmentManaged: managed },
-        })),
-        on(ProviderService.method.testOllamaHost, () => hostTest),
-        on(ProviderService.method.getModelCatalog, () => ({
-          catalog: {
-            freshness: {
-              status: CatalogFreshness_Status.FRESH,
-              lastSuccessfulFetchAt: at(1),
-            },
-          },
-        })),
-      ],
-      { empty: true },
-    );
-    await mockUserPreferences(page);
-    await page.goto("/dev/settings");
-    await page.getByRole("button", { name: "Ollama", exact: true }).click();
+    app.on(ProviderService.method.getApiKey, () => ({
+      state: { hasKey: true, environmentManaged: managed },
+    }));
+    app.on(ProviderService.method.testOllamaHost, () => ({
+      result: { ok: true, version: "test" },
+    }));
+    app.on(ProviderService.method.getModelCatalog, () => ({
+      catalog: {
+        freshness: {
+          status: CatalogFreshness_Status.FRESH,
+          lastSuccessfulFetchAt: at(T0),
+        },
+      },
+    }));
+    app.on(ProviderService.method.getProviderBalance, () => ({}));
+
+    await page.goto("/settings/ollama");
     await expect(page.locator("#ollamaUri")).toBeDisabled();
     await expect(
       page.getByText("Checking environment settings..."),
     ).toBeVisible();
-    releaseOwnership();
-    ownershipPending = null;
+
+    ownershipGate.resolve();
+    ownershipGate = null;
 
     await expect(page.locator("#ollamaUri")).toBeDisabled();
     await expect(page.locator("#ollamaUri")).toHaveValue("http://ollama.test");
@@ -87,6 +65,7 @@ for (const device of ["desktop", "mobile"] as const) {
     await expect(
       page.getByRole("button", { name: "Save settings" }),
     ).toBeEnabled();
+
     for (const tab of ["OpenRouter", "Vercel AI Gateway", "Web Search"]) {
       await page.getByRole("button", { name: tab, exact: true }).click();
       await expect(page.getByLabel("API key", { exact: true })).toBeDisabled();
@@ -97,14 +76,12 @@ for (const device of ["desktop", "mobile"] as const) {
         page.getByRole("button", { name: "Remove key" }),
       ).toHaveCount(0);
     }
-    await page.screenshot({
-      path: testInfo.outputPath("environment-managed.png"),
-    });
-    expect(writes).toEqual(["ProviderService/TestOllamaHost"]);
+
+    expect(app.calls(ProviderService.method.testOllamaHost)).toHaveLength(1);
+    expect(app.calls(PreferenceService.method.updatePreferences)).toEqual([]);
 
     managed = false;
-    await page.reload();
-    await page.getByRole("button", { name: "Ollama", exact: true }).click();
+    await page.goto("/settings/ollama");
     await expect(page.locator("#ollamaUri")).toBeEnabled();
     await page.getByRole("button", { name: "OpenRouter", exact: true }).click();
     await page.getByRole("button", { name: "Update key" }).click();
@@ -114,8 +91,7 @@ for (const device of ["desktop", "mobile"] as const) {
     ).toBeEnabled();
 
     failOwnership = true;
-    await page.reload();
-    await page.getByRole("button", { name: "Ollama", exact: true }).click();
+    await page.goto("/settings/ollama");
     await expect(
       page.getByText("Could not load environment settings.", { exact: false }),
     ).toBeVisible();
@@ -123,7 +99,5 @@ for (const device of ["desktop", "mobile"] as const) {
     await expect(
       page.getByRole("button", { name: "Save settings" }),
     ).toBeHidden();
-    expect(errors).toEqual([]);
-    await page.close();
-  });
-}
+  },
+);

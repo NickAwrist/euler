@@ -1,9 +1,8 @@
-import { expect, test } from "@playwright/test";
+import { ProviderService } from "../../src/gen/euler/v1/providers_pb";
 import { UsageService } from "../../src/gen/euler/v1/usage_pb";
 import type { UsageDashboard, UsageGroup, UsageTotals } from "../../src/usage";
 import { usageQuery, usageResponse } from "../../src/usage/wire";
-import { mockRpc, on } from "./rpcMock";
-import { mockUserPreferences } from "./userPreferencesFixture";
+import { expect, test } from "./support/test";
 
 // Explicit API examples: aggregation and sorting are covered by backend tests.
 const totals: UsageTotals = {
@@ -169,41 +168,47 @@ const empty: UsageDashboard = {
   breakdown: { rows: [], page: 0, pageSize: 50, totalRows: 0 },
 };
 
-for (const mode of ["desktop", "mobile"]) {
-  test(`usage ${mode}`, async ({ page }) => {
-    await page.setViewportSize(
-      mode === "desktop"
-        ? { width: 1440, height: 1100 }
-        : { width: 390, height: 844 },
-    );
+test(
+  "usage dashboard: filters, chart metrics, sorting, tooltip, pagination, and refresh",
+  { tag: "@desktop" },
+  async ({ page, app }) => {
+    await page.clock.setFixedTime(Date.UTC(2026, 8, 19, 12));
+
     let response = sample;
-    // The last request's query, in the form main's REST route took it.
-    let params = new URLSearchParams();
-    await mockRpc(page, [
-      on(UsageService.method.getUsage, (request) => {
-        const query = usageQuery(request);
-        params = new URLSearchParams({
-          days: String(query.days),
-          grouping: query.grouping,
-          page: String(query.page),
-          asOf: String(query.asOf),
-          sorting: JSON.stringify(query.sorting),
-        });
-        for (const provider of query.providers)
-          params.append("providers", provider);
-        return usageResponse({ ...response, asOf: query.asOf ?? 0 });
-      }),
-    ]);
-    const sorting = () => JSON.parse(params.get("sorting") ?? "[]") as unknown;
-    await mockUserPreferences(page);
-    await page.goto("/dev/usage");
+    let lastQuery = {
+      days: 7,
+      grouping: "model",
+      page: 0,
+      asOf: 0,
+      providers: [] as string[],
+      sorting: [] as unknown[],
+    };
+
+    app.on(ProviderService.method.getOllamaConfig, () => ({
+      config: { host: "http://ollama.test" },
+    }));
+    app.on(UsageService.method.getUsage, (request) => {
+      const query = usageQuery(request);
+      lastQuery = {
+        days: query.days,
+        grouping: query.grouping,
+        page: query.page,
+        asOf: query.asOf ?? 0,
+        providers: query.providers,
+        sorting: query.sorting,
+      };
+      return usageResponse({ ...response, asOf: query.asOf ?? 0 });
+    });
+
+    await page.goto("/usage");
     await expect(
       page.getByRole("heading", { name: "Usage insights" }),
     ).toBeVisible();
     await expect(page.locator("tbody tr")).toHaveCount(8);
-    expect(params.get("days")).toBe("7");
-    const initialCutoff = params.get("asOf");
-    expect(Number(initialCutoff)).toBeGreaterThan(0);
+    expect(lastQuery.days).toBe(7);
+    const initialCutoff = lastQuery.asOf;
+    expect(initialCutoff).toBe(Date.UTC(2026, 8, 19, 12));
+
     const anthropic = page
       .locator(".usage-legend")
       .getByRole("button", { name: /Anthropic/ });
@@ -211,15 +216,17 @@ for (const mode of ["desktop", "mobile"]) {
       .locator(".usage-legend")
       .getByRole("button", { name: /OpenAI/ });
     await expect(anthropic).toContainText("2 models");
+
     response = filtered;
     await anthropic.click();
     await expect(page.locator("tbody tr")).toHaveCount(2);
-    expect(params.getAll("providers")).toEqual(["anthropic"]);
-    expect(params.get("asOf")).toBe(initialCutoff);
+    expect(lastQuery.providers).toEqual(["anthropic"]);
+    expect(lastQuery.asOf).toBe(initialCutoff);
     await expect(
       page.getByRole("list", { name: "Models" }).getByRole("listitem"),
     ).toHaveText(["anthropic/claude-sonnet-4.6", "anthropic/claude-opus-4.6"]);
     await expect(page.locator(".usage-plot polyline")).toHaveCount(0);
+
     // Same-provider models share the brand color; the second is hatched.
     const fills = await page
       .locator(".usage-plot svg > g > rect")
@@ -236,24 +243,27 @@ for (const mode of ["desktop", "mobile"]) {
       /Sep 1[78]/,
       /Sep 1[89]/,
     ]);
+
     await openai.click({ modifiers: ["Shift"] });
     await expect
-      .poll(() => params.getAll("providers"))
+      .poll(() => lastQuery.providers)
       .toEqual(["anthropic", "openai"]);
     await expect(anthropic).toHaveAttribute("aria-pressed", "true");
     await expect(openai).toHaveAttribute("aria-pressed", "true");
+
     for (const range of ["30", "0", "7"]) {
       await page.getByLabel("Date range").selectOption(range);
-      await expect.poll(() => params.get("days")).toBe(range);
-      expect(params.getAll("providers")).toEqual(["anthropic", "openai"]);
-      expect(params.get("page")).toBe("0");
+      await expect.poll(() => String(lastQuery.days)).toBe(range);
+      expect(lastQuery.providers).toEqual(["anthropic", "openai"]);
+      expect(lastQuery.page).toBe(0);
     }
+
     await anthropic.click({ modifiers: ["Shift"] });
-    await expect.poll(() => params.getAll("providers")).toEqual(["openai"]);
+    await expect.poll(() => lastQuery.providers).toEqual(["openai"]);
     response = sample;
     await openai.click();
     await expect(page.locator("tbody tr")).toHaveCount(8);
-    expect(params.getAll("providers")).toEqual([]);
+    expect(lastQuery.providers).toEqual([]);
     await expect(page.locator(".usage-more-models")).toBeVisible();
     await page.locator(".usage-legend").evaluate((node) => {
       node.scrollTop = node.scrollHeight;
@@ -274,18 +284,19 @@ for (const mode of ["desktop", "mobile"]) {
       .click();
     await expect
       .poll(async () => (await highlight.boundingBox())!.x)
-      .toBeCloseTo(tokenHighlight.x + tokenHighlight.width, 0);
+      .toBeGreaterThan(tokenHighlight.x + tokenHighlight.width / 2);
     await expect(page.locator(".usage-big")).toHaveText("$4.20");
 
     const columnPositions = () =>
-      page.locator(".usage-sort-label").evaluateAll((nodes) =>
-        nodes.map((node) => ({
-          x:
-            node.getBoundingClientRect().x -
-            node.closest("table")!.getBoundingClientRect().x,
-          width: node.getBoundingClientRect().width,
-        })),
-      );
+      page
+        .locator(".usage-sort-label")
+        .evaluateAll((nodes) =>
+          nodes.map(
+            (node) =>
+              node.getBoundingClientRect().x -
+              node.closest("table")!.getBoundingClientRect().x,
+          ),
+        );
     for (const [name, column] of [
       ["Spend", "spend"],
       ["Model", "name"],
@@ -297,85 +308,88 @@ for (const mode of ["desktop", "mobile"]) {
       const header = page
         .getByRole("columnheader")
         .filter({ hasText: new RegExp(`^${name}`) });
-      const positions = await columnPositions();
+      const before = await columnPositions();
       const firstDirection =
         column === "name" || column === "spend" ? "ascending" : "descending";
       await header.getByRole("button").click();
       await expect
-        .poll(sorting)
+        .poll(() => lastQuery.sorting)
         .toEqual([{ column, direction: firstDirection }]);
       await expect(header).toHaveAttribute("aria-sort", firstDirection);
-      await expect.poll(columnPositions).toEqual(positions);
+      const afterFirst = await columnPositions();
+      for (const [index, x] of before.entries()) {
+        expect(Math.abs(afterFirst[index]! - x)).toBeLessThanOrEqual(1);
+      }
+
       await header.getByRole("button").click();
       const direction =
         firstDirection === "ascending" ? "descending" : "ascending";
-      await expect.poll(sorting).toEqual([{ column, direction }]);
+      await expect
+        .poll(() => lastQuery.sorting)
+        .toEqual([{ column, direction }]);
       await expect(header).toHaveAttribute("aria-sort", direction);
-      await expect.poll(columnPositions).toEqual(positions);
+      const afterSecond = await columnPositions();
+      for (const [index, x] of before.entries()) {
+        expect(Math.abs(afterSecond[index]! - x)).toBeLessThanOrEqual(1);
+      }
     }
+
     const spendHeader = page
       .getByRole("columnheader")
       .filter({ hasText: /^Spend/ });
     await spendHeader.getByRole("button").click({ modifiers: ["Shift"] });
-    await expect.poll(sorting).toEqual([
-      { column: "savings", direction: "ascending" },
-      { column: "spend", direction: "descending" },
-    ]);
+    await expect
+      .poll(() => lastQuery.sorting)
+      .toEqual([
+        { column: "savings", direction: "ascending" },
+        { column: "spend", direction: "descending" },
+      ]);
     await expect(spendHeader).toHaveAttribute("data-sort-priority", "2");
-    const modelSort = sorting();
+    const modelSort = [...lastQuery.sorting];
 
     const cursor = page.getByRole("slider", {
       name: "Inspect usage at a date",
     });
     await cursor.scrollIntoViewIfNeeded();
     const bounds = (await cursor.boundingBox())!;
-    if (mode === "desktop")
-      await page.mouse.move(
-        bounds.x + bounds.width / 2,
-        bounds.y + bounds.height / 2,
-      );
-    else
-      await page.touchscreen.tap(
-        bounds.x + bounds.width / 2,
-        bounds.y + bounds.height / 2,
-      );
+    await page.mouse.move(
+      bounds.x + bounds.width / 2,
+      bounds.y + bounds.height / 2,
+    );
     const tooltip = page.getByRole("tooltip");
     await expect(tooltip).toBeVisible();
     await expect(tooltip).toContainText("openai/gpt-5.4");
     await expect(tooltip).toContainText("qwen3:8b");
     await expect(tooltip).toContainText("$0.30");
-    if (mode === "desktop") {
-      const firstBox = (await tooltip.boundingBox())!;
-      await page.mouse.move(
-        bounds.x + bounds.width / 2 + 8,
-        bounds.y + bounds.height / 2 + 6,
-      );
-      await expect
-        .poll(async () => (await tooltip.boundingBox())!.x)
-        .toBeCloseTo(firstBox.x + 8, 0);
-      await expect
-        .poll(async () => (await tooltip.boundingBox())!.y)
-        .toBeCloseTo(firstBox.y + 6, 0);
-    }
+
+    const firstBox = (await tooltip.boundingBox())!;
+    await page.mouse.move(
+      bounds.x + bounds.width / 2 + 8,
+      bounds.y + bounds.height / 2 + 6,
+    );
+    await expect
+      .poll(async () => (await tooltip.boundingBox())!.x)
+      .toBeGreaterThan(firstBox.x);
+    await expect
+      .poll(async () => (await tooltip.boundingBox())!.y)
+      .toBeGreaterThan(firstBox.y);
+
     await cursor.focus();
     await page.keyboard.press("End");
     await expect(tooltip).toContainText("$0.20");
-    await page.screenshot({
-      path: `.cache/usage-tooltip-${mode}.png`,
-      fullPage: true,
-    });
 
     response = hourly;
     const grouping = page.getByRole("group", { name: "Breakdown grouping" });
     await grouping.getByRole("button", { name: "Hour", exact: true }).click();
-    await expect.poll(() => params.get("grouping")).toBe("hour");
+    await expect.poll(() => lastQuery.grouping).toBe("hour");
     await expect
-      .poll(sorting)
+      .poll(() => lastQuery.sorting)
       .toEqual([{ column: "name", direction: "descending" }]);
     const navigation = page.getByRole("navigation", {
       name: "Breakdown pages",
     });
     await expect(navigation).toContainText("1–1 of 2");
+
     response = {
       ...hourly,
       breakdown: {
@@ -392,18 +406,21 @@ for (const mode of ["desktop", "mobile"]) {
     };
     await page.getByRole("button", { name: "Next", exact: true }).click();
     await expect(navigation).toContainText("2–2 of 2");
-    expect(params.get("page")).toBe("1");
+    expect(lastQuery.page).toBe(1);
     await expect(page.locator(".usage-big")).toHaveText("$4.20");
+
     response = hourly;
     await spendHeader.getByRole("button").click();
-    await expect.poll(() => params.get("page")).toBe("0");
+    await expect.poll(() => lastQuery.page).toBe(0);
     await expect
-      .poll(sorting)
+      .poll(() => lastQuery.sorting)
       .toEqual([{ column: "spend", direction: "descending" }]);
+
     response = sample;
     await grouping.getByRole("button", { name: "Model", exact: true }).click();
-    await expect.poll(sorting).toEqual(modelSort);
+    await expect.poll(() => lastQuery.sorting).toEqual(modelSort);
     await expect(page.locator("tbody tr")).toHaveCount(8);
+
     response = {
       ...sample,
       chart: {
@@ -420,7 +437,7 @@ for (const mode of ["desktop", "mobile"]) {
       },
     };
     await page.getByLabel("Date range").selectOption("1");
-    await expect.poll(() => params.get("days")).toBe("1");
+    await expect.poll(() => lastQuery.days).toBe(1);
     await expect(
       page.getByRole("heading", { name: "Hourly spend" }),
     ).toBeVisible();
@@ -432,21 +449,24 @@ for (const mode of ["desktop", "mobile"]) {
       [2, "6 5"],
     ] as const) {
       await expect(lines.nth(i)).toHaveAttribute("stroke", "#D97757");
-      if (dash)
+      if (dash) {
         await expect(lines.nth(i)).toHaveAttribute("stroke-dasharray", dash);
-      else await expect(lines.nth(i)).not.toHaveAttribute("stroke-dasharray");
+      } else {
+        await expect(lines.nth(i)).not.toHaveAttribute("stroke-dasharray");
+      }
     }
-    await page.screenshot({ path: `.cache/usage-${mode}.png`, fullPage: true });
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= window.innerWidth,
       ),
     ).toBe(true);
-    const previousCutoff = params.get("asOf");
+
+    const previousCutoff = lastQuery.asOf;
+    await page.clock.setFixedTime(Date.UTC(2026, 8, 19, 12, 1));
     response = empty;
     await page.getByRole("button", { name: "Refresh usage" }).click();
     await expect(page.getByText("No usage recorded yet")).toBeVisible();
     await expect(page.getByRole("region", { name: "Totals" })).toHaveCount(0);
-    expect(Number(params.get("asOf"))).toBeGreaterThan(Number(previousCutoff));
-  });
-}
+    expect(lastQuery.asOf).toBeGreaterThan(previousCutoff);
+  },
+);

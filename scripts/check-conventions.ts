@@ -15,7 +15,6 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
-import playwrightConfig from "../playwright.config";
 import { checkIosIcons } from "./ios-icons";
 
 const DEFAULT_ROOT = resolve(import.meta.dir, "..");
@@ -161,7 +160,13 @@ export function checkGenericUiPrimitives(repoRoot: string): string[] {
   return issues;
 }
 
-/** Browser tests must mock RPCs with typed helpers and use .pw.ts inside tests/browser/. */
+function stripComments(source: string): string {
+  return source
+    .replace(/\/\*[\s\S]*?\*\//g, (block) => block.replace(/[^\n]/g, " "))
+    .replace(/(^|[^:\\])\/\/[^\n]*/g, (_m, prefix: string) => prefix);
+}
+
+/** Browser specs must live under tests/browser/, import ./support/test, and avoid raw Playwright footguns. */
 export function checkBrowserTestConventions(repoRoot: string): string[] {
   const issues: string[] = [];
   const allTestFiles = walkFiles(
@@ -169,7 +174,14 @@ export function checkBrowserTestConventions(repoRoot: string): string[] {
     (rel) => /\.(ts|tsx)$/.test(rel),
     repoRoot,
   );
-  const rawApiRoutePattern = /\.route\(\s*["'`][^"'`]*\/api\/[^"'`]*["'`]/;
+
+  const supportImportPattern = /from\s+["']\.\/support\/test["']/;
+  const directPlaywrightRuntimeImport =
+    /import\s+(?!type\b)[^;\n]*from\s+["']@playwright\/test["']/;
+  const rawRoutePattern = /\bpage\.route\s*\(/;
+  const newPagePattern = /\bbrowser\.newPage\s*\(/;
+  const screenshotPattern = /\bpage\.screenshot\s*\(/;
+  const devRoutePattern = /["'`]\/dev\//;
 
   for (const rel of allTestFiles) {
     if (rel.startsWith("tests/browser/")) {
@@ -179,10 +191,37 @@ export function checkBrowserTestConventions(repoRoot: string): string[] {
         );
       }
       if (rel.endsWith(".pw.ts")) {
-        const content = readFileSync(join(repoRoot, rel), "utf8");
-        if (rawApiRoutePattern.test(content)) {
+        const content = stripComments(
+          readFileSync(join(repoRoot, rel), "utf8"),
+        );
+        if (!supportImportPattern.test(content)) {
           issues.push(
-            `${rel}: stubs /api/ with page.route directly; use mockApp, mockRpc, or useBackend.`,
+            `${rel}: browser specs must import { test, expect } from "./support/test".`,
+          );
+        }
+        if (directPlaywrightRuntimeImport.test(content)) {
+          issues.push(
+            `${rel}: imports runtime values from "@playwright/test"; use "./support/test".`,
+          );
+        }
+        if (rawRoutePattern.test(content)) {
+          issues.push(
+            `${rel}: calls page.route() directly; use app.on(), app.onHttp(), or backend.useInPage().`,
+          );
+        }
+        if (newPagePattern.test(content)) {
+          issues.push(
+            `${rel}: calls browser.newPage(); use the Playwright page fixture or separate tests.`,
+          );
+        }
+        if (screenshotPattern.test(content)) {
+          issues.push(
+            `${rel}: calls page.screenshot(); Playwright captures screenshots on failure automatically.`,
+          );
+        }
+        if (devRoutePattern.test(content)) {
+          issues.push(
+            `${rel}: navigates to a /dev/ route; test the real app routes with MockApp.`,
           );
         }
       }
@@ -195,48 +234,167 @@ export function checkBrowserTestConventions(repoRoot: string): string[] {
   return issues;
 }
 
+const ASYNC_EXPECT_MATCHER =
+  /\.(?:rejects|resolves)\b|\.(?:toBeVisible|toBeHidden|toHaveText|toContainText|toHaveCount|toHaveURL|toHaveValue|toHaveAttribute|toBeEnabled|toBeDisabled|toBeChecked|toBeFocused)\s*\(/;
+
+function findUnawaitedExpects(content: string): number[] {
+  const lines: number[] = [];
+  const pattern = /(^|[^\w$.])expect(?:\.poll)?\s*\(/gm;
+  for (const match of content.matchAll(pattern)) {
+    const start = (match.index ?? 0) + (match[1]?.length ?? 0);
+    const before = content.slice(Math.max(0, start - 24), start);
+    if (/(?:await|return)\s+$/.test(before)) continue;
+    // Scan the statement until `;` or newline-terminated expression boundary.
+    const rest = content.slice(start);
+    const semiIdx = rest.indexOf(";");
+    const stmt = semiIdx === -1 ? rest.slice(0, 300) : rest.slice(0, semiIdx);
+    if (ASYNC_EXPECT_MATCHER.test(stmt)) {
+      const lineNumber = content.slice(0, start).split("\n").length;
+      lines.push(lineNumber);
+    }
+  }
+  return lines;
+}
+
+/** Enforces deterministic test practices across unit, API, Linux, and browser specs. */
+export function checkTestDeterminism(repoRoot: string): string[] {
+  const issues: string[] = [];
+  const files = walkFiles(
+    join(repoRoot, "tests"),
+    (rel) =>
+      rel.endsWith(".test.ts") ||
+      rel.endsWith(".test.tsx") ||
+      rel.endsWith(".pw.ts"),
+    repoRoot,
+  );
+
+  for (const rel of files) {
+    if (
+      rel.startsWith("tests/support/") ||
+      rel.startsWith("tests/fixture-server/") ||
+      rel === "tests/unit/conventions.test.ts"
+    ) {
+      continue;
+    }
+
+    const raw = readFileSync(join(repoRoot, rel), "utf8");
+    const content = stripComments(raw);
+    const isLinuxSandbox = rel.startsWith("tests/linux/sandbox/");
+
+    if (!isLinuxSandbox && /\bBun\.sleep\s*\(/.test(content)) {
+      issues.push(
+        `${rel}: uses Bun.sleep(); synchronize with gate(), until(), or events instead.`,
+      );
+    }
+    if (/\bwaitForTimeout\s*\(/.test(content)) {
+      issues.push(
+        `${rel}: uses waitForTimeout(); use web-first assertions or page.clock instead.`,
+      );
+    }
+    if (/\bDate\.now\s*\(/.test(content)) {
+      issues.push(`${rel}: uses Date.now(); use a fixed timestamp such as T0.`);
+    }
+    if (/\bnew\s+Date\s*\(\s*\)/.test(content)) {
+      issues.push(
+        `${rel}: uses bare new Date(); pass a fixed timestamp such as T0.`,
+      );
+    }
+    if (/\bMath\.random\s*\(/.test(content)) {
+      issues.push(
+        `${rel}: uses Math.random(); use deterministic inputs or unique().`,
+      );
+    }
+    if (
+      /\b(?:127\.0\.0\.1|localhost):\d{3,}\b/.test(content) ||
+      /\bport:\s*\d{3,}\b/.test(content) ||
+      /\.listen\(\s*\d{3,}\b/.test(content)
+    ) {
+      issues.push(
+        `${rel}: hardcodes a TCP port; use port 0 (startTestServer) or relative URLs.`,
+      );
+    }
+    if (
+      /\bspyOn\s*\(\s*globalThis\s*,\s*["']fetch["']/.test(content) ||
+      /\bglobalThis\.fetch\s*=/.test(content)
+    ) {
+      issues.push(
+        `${rel}: mutates or spies on globalThis.fetch; use net.on() from tests/support/net.ts.`,
+      );
+    }
+    if (/\bmock\.module\s*\(/.test(content)) {
+      issues.push(
+        `${rel}: uses mock.module(); inject dependencies or use net/useFakeSandbox instead.`,
+      );
+    }
+    if (/\bnew\s+AgentRuntime\s*\(/.test(content)) {
+      issues.push(
+        `${rel}: constructs AgentRuntime directly; use createRuntime() from tests/support/runtime.ts.`,
+      );
+    }
+    if (rel.startsWith("tests/api/") && /\bgetDb\s*\(/.test(content)) {
+      issues.push(
+        `${rel}: calls getDb() inside tests/api/; drive state through RPC APIs.`,
+      );
+    }
+    for (const line of findUnawaitedExpects(content)) {
+      issues.push(`${rel}:${line}: async expect() matcher is not awaited.`);
+    }
+  }
+
+  return issues;
+}
+
+type PlaywrightSpec = {
+  title: string;
+  file?: string;
+  line?: number;
+  tags?: string[];
+};
+
 type PlaywrightSuite = {
   title?: string;
   file?: string;
-  specs?: Array<{ title: string; file?: string; line?: number }>;
+  specs?: PlaywrightSpec[];
   suites?: PlaywrightSuite[];
 };
 
-function collectPlaywrightTestTitles(
+function collectPlaywrightSpecs(
   suite: PlaywrightSuite,
   ancestors: string[] = [],
-): Array<{ title: string; file: string; line: number }> {
+): Array<{ title: string; file: string; line: number; tags: string[] }> {
   const nextAncestors =
     suite.title && suite.title !== suite.file
       ? [...ancestors, suite.title]
       : ancestors;
-  const results: Array<{ title: string; file: string; line: number }> = [];
+  const results: Array<{
+    title: string;
+    file: string;
+    line: number;
+    tags: string[];
+  }> = [];
   for (const spec of suite.specs ?? []) {
     const fullTitle = [...nextAncestors, spec.title].join(" ").trim();
     results.push({
       title: fullTitle,
       file: spec.file ?? suite.file ?? "",
       line: spec.line ?? 0,
+      tags: spec.tags ?? [],
     });
   }
   for (const child of suite.suites ?? []) {
-    results.push(...collectPlaywrightTestTitles(child, nextAncestors));
+    results.push(...collectPlaywrightSpecs(child, nextAncestors));
   }
   return results;
 }
 
-/** Every test in tests/browser/*.pw.ts must match at least one playwright.config.ts project grep. */
+/** Every test in tests/browser/*.pw.ts must carry a @desktop or @mobile Playwright tag. */
 export function checkPlaywrightProjectCoverage(repoRoot: string): string[] {
-  const projects = playwrightConfig.projects ?? [];
-  const greps = projects
-    .map((p) => p.grep)
-    .filter((g): g is RegExp => g instanceof RegExp);
-  if (greps.length === 0) return [];
+  const testDir = join(repoRoot, "tests/browser");
+  if (!existsSync(testDir)) return [];
 
   const tempDir = mkdtempSync(join(tmpdir(), "euler-pw-check-"));
   try {
     const tempConfig = join(tempDir, "pw-all.config.mjs");
-    const testDir = join(repoRoot, "tests/browser");
     writeFileSync(
       tempConfig,
       `export default { testDir: ${JSON.stringify(testDir)}, testMatch: "**/*.pw.ts" };\n`,
@@ -247,14 +405,19 @@ export function checkPlaywrightProjectCoverage(repoRoot: string): string[] {
       { cwd: repoRoot, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 },
     );
     const report = JSON.parse(stdout) as { suites?: PlaywrightSuite[] };
-    const allTests = (report.suites ?? []).flatMap((suite) =>
-      collectPlaywrightTestTitles(suite),
+    const allSpecs = (report.suites ?? []).flatMap((suite) =>
+      collectPlaywrightSpecs(suite),
     );
     const issues: string[] = [];
-    for (const item of allTests) {
-      if (!greps.some((regex) => regex.test(item.title))) {
+    for (const item of allSpecs) {
+      const normalizedTags = new Set(item.tags.map((t) => t.replace(/^@/, "")));
+      const hasProjectTag =
+        normalizedTags.has("desktop") ||
+        normalizedTags.has("mobile") ||
+        /@(?:desktop|mobile)\b/.test(item.title);
+      if (!hasProjectTag) {
         issues.push(
-          `tests/browser/${item.file}:${item.line}: test "${item.title}" matches neither mobile nor desktop grep in playwright.config.ts and would never run.`,
+          `tests/browser/${item.file}:${item.line}: test "${item.title}" has neither @desktop nor @mobile tag and would never run.`,
         );
       }
     }
@@ -335,6 +498,7 @@ export function runConventionChecks(
     ...checkUiTypesReexports(repoRoot),
     ...checkGenericUiPrimitives(repoRoot),
     ...checkBrowserTestConventions(repoRoot),
+    ...checkTestDeterminism(repoRoot),
     ...(includePlaywright ? checkPlaywrightProjectCoverage(repoRoot) : []),
     ...(includeIosIcons ? checkIosIcons(repoRoot) : []),
     ...checkProtoServicesRegistered(repoRoot),

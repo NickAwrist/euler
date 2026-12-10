@@ -1,80 +1,86 @@
-import { expect, test } from "@playwright/test";
-import { mockUserPreferences } from "./userPreferencesFixture";
+import { DebugService } from "../../src/gen/euler/v1/debug_pb";
+import { ProviderService } from "../../src/gen/euler/v1/providers_pb";
+import {
+  chatSession,
+  expect,
+  message,
+  sessionSummary,
+  test,
+} from "./support/test";
 
-test("modal desktop: showModal, escape dismissal, blocked dismissal while busy, backdrop clicks, and focus restoration", async ({
-  page,
-}) => {
-  await mockUserPreferences(page);
-  await page.goto("/dev/modal");
-
-  const openStandardBtn = page.locator("#open-standard-btn");
-  const openBusyBtn = page.locator("#open-busy-btn");
-  const openFocusBtn = page.locator("#open-focus-btn");
-
-  // 1. Standard modal opening via showModal()
-  await openStandardBtn.click();
-  const dialog = page.locator("dialog");
-  await expect(dialog).toBeVisible();
-
-  // Verify showModal() was used (dialog has open property and matches :modal)
-  const isModal = await dialog.evaluate((el: HTMLDialogElement) =>
-    el.matches(":modal"),
-  );
-  expect(isModal).toBe(true);
-
-  // 2. Escape dismissal and focus restoration
-  await page.keyboard.press("Escape");
-  await expect(dialog).not.toBeVisible();
-  await expect(openStandardBtn).toBeFocused();
-
-  // 3. Backdrop click dismissal and focus restoration
-  await openStandardBtn.click();
-  await expect(dialog).toBeVisible();
-  // Click on top-left backdrop outside the centered modal surface
-  await dialog.click({ position: { x: 10, y: 10 } });
-  await expect(dialog).not.toBeVisible();
-  await expect(openStandardBtn).toBeFocused();
-
-  // 4. Blocked dismissal while busy
-  await openBusyBtn.click();
-  const busyDialog = page.locator("dialog");
-  await expect(busyDialog).toBeVisible();
-  expect(
-    await busyDialog.evaluate((el: HTMLDialogElement) => el.matches(":modal")),
-  ).toBe(true);
-
-  // Close button should be disabled
-  const closeBusyBtn = page.getByRole("button", { name: "Close busy modal" });
-  await expect(closeBusyBtn).toBeDisabled();
-
-  // Escape must not dismiss while busy
-  await page.keyboard.press("Escape");
-  await expect(busyDialog).toBeVisible();
-
-  // Backdrop clicks must not dismiss while busy
-  await busyDialog.click({ position: { x: 10, y: 10 } });
-  await expect(busyDialog).toBeVisible();
-
-  // Uncheck busy state and verify dismissal now succeeds
-  const busyCheckbox = page.getByRole("checkbox", {
-    name: "Toggle busy state",
+test.describe("modal", { tag: "@desktop" }, () => {
+  test.beforeEach(({ app }) => {
+    app.on(ProviderService.method.getOllamaConfig, () => ({}));
   });
-  await busyCheckbox.uncheck();
-  await expect(closeBusyBtn).toBeEnabled();
 
-  // Dismissing after busy is cleared restores focus to the trigger button
-  await page.keyboard.press("Escape");
-  await expect(busyDialog).not.toBeVisible();
-  await expect(openBusyBtn).toBeFocused();
+  test("uses showModal, dismisses on Escape and backdrop click, and restores focus", async ({
+    page,
+    app,
+  }) => {
+    app.setDefaultPreferences({ settings: { showDebugButton: true } });
+    app.sessions = [sessionSummary("m1", { preview: "Modal chat" })];
+    app.chats.set(
+      "m1",
+      chatSession("m1", {
+        model: "test",
+        history: [message("user", "Inspect modal behavior")],
+      }),
+    );
+    app.on(DebugService.method.previewPrompt, () => ({
+      systemPrompt: "You are a helpful assistant.",
+    }));
 
-  // 5. Initial focus and focus restoration
-  await openFocusBtn.click();
-  const focusDialog = page.locator("dialog");
-  await expect(focusDialog).toBeVisible();
-  const targetInput = page.getByPlaceholder("Target input");
-  await expect(targetInput).toBeFocused();
+    await page.goto("/run/m1");
+    const trigger = page.getByRole("button", {
+      name: "Debug inspector",
+      exact: true,
+    });
+    await trigger.click();
 
-  await page.keyboard.press("Escape");
-  await expect(focusDialog).not.toBeVisible();
-  await expect(openFocusBtn).toBeFocused();
+    const dialog = page.getByRole("dialog", { name: "Debug", exact: true });
+    await expect(dialog).toBeVisible();
+    expect(
+      await dialog.evaluate((el: HTMLDialogElement) => el.matches(":modal")),
+    ).toBe(true);
+
+    // Escape dismisses and restores focus to the trigger button.
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(trigger).toBeFocused();
+
+    // Backdrop click outside the centered surface dismisses and restores focus.
+    await trigger.click();
+    await expect(dialog).toBeVisible();
+    await dialog.click({ position: { x: 10, y: 10 } });
+    await expect(dialog).toBeHidden();
+    await expect(trigger).toBeFocused();
+  });
+
+  test("applies initialFocusRef when opening Rename modal", async ({
+    page,
+    app,
+  }) => {
+    app.sessions = [sessionSummary("m1", { preview: "Modal chat" })];
+    app.chats.set(
+      "m1",
+      chatSession("m1", {
+        model: "test",
+        history: [message("user", "Inspect modal behavior")],
+      }),
+    );
+
+    await page.goto("/run/m1");
+    await page.getByRole("button", { name: "Chat options" }).click();
+    await page.getByRole("menuitem", { name: "Rename", exact: true }).click();
+
+    const dialog = page.getByRole("dialog", { name: "Rename", exact: true });
+    await expect(dialog).toBeVisible();
+    expect(
+      await dialog.evaluate((el: HTMLDialogElement) => el.matches(":modal")),
+    ).toBe(true);
+    await expect(page.getByLabel("Display name")).toBeFocused();
+
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+  });
 });

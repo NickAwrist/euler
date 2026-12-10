@@ -20,6 +20,39 @@
       }
     }
   },
+  "overrides": [
+    {
+      "include": ["tests/**/*.ts", "tests/**/*.tsx"],
+      "linter": {
+        "rules": {
+          "suspicious": {
+            "noFocusedTests": "error",
+            "noSkippedTests": "error"
+          }
+        }
+      }
+    },
+    {
+      "include": [
+        "tests/unit/**/*.ts",
+        "tests/api/**/*.ts",
+        "tests/linux/**/*.ts",
+        "tests/browser/*.pw.ts"
+      ],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedGlobals": {
+              "level": "error",
+              "options": {
+                "deniedGlobals": ["setTimeout", "setInterval"]
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
   "formatter": {
     "enabled": true,
     "indentStyle": "space",
