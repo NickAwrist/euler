@@ -130,13 +130,16 @@ test(
     await expect(page.getByText("Question 0", { exact: true })).toHaveCount(0);
 
     const scrollTo = async (position: "top" | "bottom") => {
-      await page.mouse.move(640, 300);
       if (position === "top") {
-        await page.mouse.wheel(0, -1000);
-        await expect(
-          page.getByRole("button", { name: "Jump to latest" }),
-        ).toBeVisible();
+        await expect(async () => {
+          await page.mouse.move(640, 300);
+          await page.mouse.wheel(0, -1000);
+          await expect(
+            page.getByRole("button", { name: "Jump to latest" }),
+          ).toBeVisible({ timeout: 500 });
+        }).toPass();
       } else {
+        await page.mouse.move(640, 300);
         await page.mouse.wheel(0, 1_000_000);
       }
       await page

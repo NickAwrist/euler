@@ -376,9 +376,16 @@ test.describe("chat sidebar desktop", { tag: "@desktop" }, () => {
     await expect(latest).toBeInViewport();
     await expect(jump).toHaveCount(0);
 
-    await page.mouse.move(720, 300);
-    await page.mouse.wheel(0, -3000);
-    await expect(jump).toBeVisible();
+    await expect
+      .poll(() =>
+        latest.evaluate((el) => el.closest(".overflow-y-auto")?.scrollTop ?? 0),
+      )
+      .toBeGreaterThan(0);
+    await expect(async () => {
+      await page.mouse.move(720, 300);
+      await page.mouse.wheel(0, -3000);
+      await expect(jump).toBeVisible({ timeout: 500 });
+    }).toPass();
     await expect(latest).not.toBeInViewport();
     await jump.click();
     await expect(latest).toBeInViewport();
