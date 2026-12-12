@@ -2,8 +2,7 @@ import EulerAPI
 import SwiftProtobuf
 import SwiftUI
 
-/// A reply's execution trace: what the turn took in all, then each model call
-/// and tool call as a card with what went in and what came back.
+/// A turn’s calls in execution order, with payloads disclosed inline.
 struct TraceView: View {
     let steps: [Euler_V1_Step]
     @Environment(\.palette) private var palette
@@ -17,11 +16,11 @@ struct TraceView: View {
     var body: some View {
         let shown = Self.displayed(steps)
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 10) {
+            LazyVStack(alignment: .leading, spacing: 0) {
                 TraceSummary(steps: shown)
-                    .padding(.bottom, 6)
+                    .padding(.bottom, 18)
                 ForEach(shown.indices, id: \.self) { index in
-                    TraceStepCard(step: shown[index], number: index + 1) { opened = $0 }
+                    TraceStepRow(step: shown[index], isLast: index == shown.count - 1) { opened = $0 }
                 }
             }
             .padding(16)
@@ -33,7 +32,7 @@ struct TraceView: View {
     }
 }
 
-/// Text too long for its card, opened on a page of its own.
+/// Text too long for its preview, opened on a page of its own.
 private struct TraceText: Hashable, Identifiable {
     let title: String
     let text: String
@@ -71,126 +70,195 @@ private struct TraceSummary: View {
         let input = calls.map { Int($0.promptTokens) }.reduce(0, +)
         let output = calls.map { Int($0.outputTokens) }.reduce(0, +)
         let duration = steps.compactMap(\.duration).reduce(0, +)
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
-            stat("Model calls", "\(steps.filter { $0.kind == .llmCall }.count)")
-            stat("Tool calls", "\(steps.filter { $0.kind == .toolCall }.count)")
-            if duration > 0 { stat("Time", Format.duration(milliseconds: duration)) }
-            if input + output > 0 {
-                stat("Tokens in", input.formatted(.number.notation(.compactName)))
-                stat("Tokens out", output.formatted(.number.notation(.compactName)))
+        let models = steps.filter { $0.kind == .llmCall }
+        let tools = steps.filter { $0.kind == .toolCall }
+        let modelTime = models.compactMap(\.duration).reduce(0, +)
+        let toolTime = tools.compactMap(\.duration).reduce(0, +)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                if duration > 0 {
+                    Text(Format.duration(milliseconds: duration))
+                        .font(.title.weight(.semibold))
+                }
+                Spacer()
+                if cost > 0 {
+                    Text(cost.formatted(.currency(code: "USD").precision(.fractionLength(2...4))))
+                        .font(.headline)
+                }
             }
-            if cost > 0 { stat("Cost", cost.formatted(.currency(code: "USD").precision(.fractionLength(2...4)))) }
+            if modelTime + toolTime > 0 {
+                GeometryReader { proxy in
+                    HStack(spacing: 0) {
+                        palette.tint.frame(width: proxy.size.width * modelTime / (modelTime + toolTime))
+                        Palette.default.mark
+                    }
+                }
+                .frame(height: 6)
+                .clipShape(.capsule)
+                .accessibilityHidden(true)
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    breakdown(models.count, "model", modelTime, palette.tint)
+                    Spacer()
+                    breakdown(tools.count, "tool", toolTime, Palette.default.mark)
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    breakdown(models.count, "model", modelTime, palette.tint)
+                    breakdown(tools.count, "tool", toolTime, Palette.default.mark)
+                }
+            }
+            if input + output > 0 {
+                Divider().overlay(palette.borderSubtle)
+                HStack {
+                    Text("\(input.formatted(.number.notation(.compactName))) tokens in")
+                    Spacer()
+                    Text("\(output.formatted(.number.notation(.compactName))) tokens out")
+                }
+                .font(.subheadline)
+                .foregroundStyle(palette.muted)
+            }
         }
+        .monospacedDigit()
+        .foregroundStyle(palette.foreground)
+        .padding(16)
+        .background(palette.surface, in: .rect(cornerRadius: 18))
     }
 
-    private func stat(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(value)
-                .font(.headline.monospacedDigit())
-                .foregroundStyle(palette.foreground)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-            Text(label).font(.caption).foregroundStyle(palette.muted)
+    private func breakdown(_ count: Int, _ type: String, _ time: Double, _ color: Color) -> some View {
+        HStack(spacing: 6) {
+            Circle().fill(color).frame(width: 8, height: 8)
+            Text("\(count) \(type) \(count == 1 ? "call" : "calls")")
+            if time > 0 {
+                Text(Format.duration(milliseconds: time)).foregroundStyle(palette.muted)
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(palette.surface, in: .rect(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(palette.borderSubtle))
+        .font(.caption.weight(.medium))
         .accessibilityElement(children: .combine)
     }
 }
 
-/// One step: what ran and how long it took, then its thinking, arguments,
-/// result and error, each in a block of its own.
-private struct TraceStepCard: View {
+private struct TraceStepRow: View {
     let step: Euler_V1_Step
-    let number: Int
+    let isLast: Bool
     let open: (TraceText) -> Void
     @Environment(\.palette) private var palette
     @Environment(\.typography) private var typography
+    @State private var expanded = false
+
+    private var failed: Bool { step.kind == .error || step.status == .error || step.hasError }
+    private var color: Color { failed ? .red : step.kind == .toolCall ? Palette.default.mark : palette.tint }
+    private var hasDetails: Bool {
+        !step.thinking.isEmpty || !step.args.fields.isEmpty || !step.result.isEmpty || step.hasMetrics
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            header
-            if step.hasThinking, !step.thinking.isEmpty {
-                TraceBlock(label: "Thinking", copies: step.thinking) {
-                    CappedText(title: "Thinking", text: step.thinking, monospaced: false, open: open)
+        VStack(alignment: .leading, spacing: 0) {
+            if hasDetails {
+                Button { expanded.toggle() } label: { header }
+                    .buttonStyle(.plain)
+                    .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+            } else {
+                header
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                if step.hasError {
+                    Text(step.error).font(.footnote).foregroundStyle(.red).textSelection(.enabled)
+                }
+                if expanded {
+                    details
+                } else if let command = step.args.fields["command"] {
+                    Text(command.displayText)
+                        .font(typography.code(size: 13))
+                        .foregroundStyle(palette.foreground)
+                        .lineLimit(2)
+                } else if !step.result.isEmpty {
+                    Text(step.result)
+                        .font(.subheadline)
+                        .foregroundStyle(palette.muted)
+                        .lineLimit(2)
                 }
             }
-            if step.hasArgs, !step.args.fields.isEmpty {
-                TraceBlock(label: "Arguments", copies: step.args.prettyJSON) {
-                    // Each argument under its name, so a command reads as typed rather than as escaped JSON.
-                    ForEach(step.args.fields.keys.sorted(), id: \.self) { name in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(name).font(typography.code(size: 11)).foregroundStyle(palette.muted)
-                            CappedText(title: name, text: step.args.fields[name]?.displayText ?? "", open: open)
-                        }
-                    }
-                }
-            }
-            if step.hasResult, !step.result.isEmpty {
-                TraceBlock(label: "Result", copies: step.result) {
-                    // A tool's output is set as code; a model's is what it wrote.
-                    CappedText(title: "Result", text: step.result, monospaced: step.kind == .toolCall, open: open)
-                }
-            }
-            if step.hasError {
-                Text(step.error)
-                    .font(.footnote)
-                    .foregroundStyle(Color(hex: 0xFCA5A5))
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(10)
-                    .background(Color.red.opacity(0.1), in: .rect(cornerRadius: 10))
-                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.red.opacity(0.3)))
-            }
-            if let metrics {
-                Text(metrics).font(.caption.monospacedDigit()).foregroundStyle(palette.muted)
+            .padding(.leading, expanded ? 26 : 46)
+            .padding(.bottom, 16)
+        }
+        .background(alignment: .topLeading) {
+            if !isLast {
+                Rectangle().fill(palette.border)
+                    .frame(width: 1)
+                    .padding(.leading, 16)
+                    .padding(.top, 42)
+                    .padding(.bottom, -4)
             }
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(palette.surface, in: .rect(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(step.status == .error ? Color.red.opacity(0.35) : palette.borderSubtle))
     }
 
     private var header: some View {
-        HStack(spacing: 8) {
-            Text("\(number)")
-                .font(.caption2.weight(.semibold).monospacedDigit())
-                .foregroundStyle(palette.muted)
-                .frame(minWidth: 22, minHeight: 22)
-                .background(palette.fill, in: .rect(cornerRadius: 6))
-                .accessibilityHidden(true)
-            icon.font(.footnote)
-            Text(title)
-                .font(step.kind == .toolCall ? typography.code(size: 14).weight(.semibold) : .subheadline.weight(.semibold))
-                .foregroundStyle(palette.foreground)
-                .lineLimit(1)
-            if step.kind == .llmCall, step.hasAgentName { chip(step.agentName) }
-            if step.hasJobID { chip("Background job") }
-            Spacer(minLength: 4)
+        HStack(spacing: 14) {
+            Image(systemName: symbol)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(color)
+                .frame(width: 32, height: 32)
+                .background(color.opacity(0.13), in: .circle)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(step.kind == .toolCall ? typography.code(size: 14).weight(.semibold) : .body.weight(.semibold))
+                    .foregroundStyle(palette.foreground)
+                    .lineLimit(expanded ? nil : 2)
+                if step.kind == .llmCall, step.hasAgentName { Text(step.agentName) }
+                if step.hasJobID { Text("Background job") }
+            }
+            .font(.caption)
+            Spacer(minLength: 0)
             if step.status == .running {
                 ProgressView().controlSize(.small).accessibilityLabel("Running")
             } else if let duration = step.duration {
-                Text(Format.duration(milliseconds: duration))
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(palette.muted)
+                Text(Format.duration(milliseconds: duration)).font(.subheadline.monospacedDigit())
+            }
+            if hasDetails {
+                Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                    .font(.caption.weight(.semibold))
             }
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
+        .foregroundStyle(palette.muted)
+        .frame(minHeight: 46)
+        .contentShape(.rect)
     }
 
-    private func chip(_ text: String) -> some View {
-        Text(text)
-            .font(.caption2.weight(.medium))
-            .foregroundStyle(palette.muted)
-            .lineLimit(1)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .overlay(RoundedRectangle(cornerRadius: 5).stroke(palette.borderSubtle))
+    private var symbol: String {
+        if failed { return "exclamationmark.triangle.fill" }
+        if step.kind == .llmCall { return "sparkles" }
+        if step.toolName == "bash" { return "terminal" }
+        return step.toolName.hasPrefix("mcp__") ? "powerplug" : "wrench.and.screwdriver"
+    }
+
+    @ViewBuilder
+    private var details: some View {
+        if step.hasThinking, !step.thinking.isEmpty {
+            TraceBlock(label: "Thinking", copies: step.thinking) {
+                CappedText(title: "Thinking", text: step.thinking, monospaced: false, open: open)
+            }
+        }
+        if step.hasArgs, !step.args.fields.isEmpty {
+            TraceBlock(label: "Arguments", copies: step.args.prettyJSON) {
+                // Each argument under its name, so a command reads as typed rather than as escaped JSON.
+                ForEach(step.args.fields.keys.sorted(), id: \.self) { name in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(name).font(typography.code(size: 11)).foregroundStyle(palette.muted)
+                        CappedText(title: name, text: step.args.fields[name]?.displayText ?? "", open: open)
+                    }
+                }
+            }
+        }
+        if step.hasResult, !step.result.isEmpty {
+            TraceBlock(label: "Result", copies: step.result) {
+                // A tool's output is set as code; a model's is what it wrote.
+                CappedText(title: "Result", text: step.result, monospaced: step.kind == .toolCall, open: open)
+            }
+        }
+        if let metrics {
+            Text(metrics).font(.caption.monospacedDigit()).foregroundStyle(palette.muted)
+        }
     }
 
     private var title: String {
@@ -199,18 +267,6 @@ private struct TraceStepCard: View {
         case .llmCall: "Model call"
         case .error: "Error"
         default: "Step"
-        }
-    }
-
-    @ViewBuilder
-    private var icon: some View {
-        if step.status == .error || step.kind == .error {
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
-        } else if step.kind == .toolCall {
-            // A plug for an MCP server's tool, as on the web.
-            Image(systemName: step.toolName.hasPrefix("mcp__") ? "powerplug" : "wrench.and.screwdriver").foregroundStyle(palette.muted)
-        } else {
-            Image(systemName: "sparkles").foregroundStyle(palette.muted)
         }
     }
 
@@ -239,13 +295,10 @@ private struct TraceBlock<Content: View>: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(label)
-                    .font(.caption2.weight(.semibold))
-                    .textCase(.uppercase)
-                    .tracking(0.8)
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(palette.muted)
                 Spacer()
                 CopyButton(text: copies, label: "Copy \(label.lowercased())")
-                    .frame(height: 16)
             }
             content
         }
@@ -253,11 +306,11 @@ private struct TraceBlock<Content: View>: View {
         .padding(.trailing, 4)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(palette.background, in: .rect(cornerRadius: 10))
+        .background(palette.surface, in: .rect(cornerRadius: 10))
     }
 }
 
-/// Text held to a few lines in its card; longer text opens on its own page,
+/// Text held to a few lines in its preview; longer text opens on its own page,
 /// where any part of it can be selected.
 private struct CappedText: View {
     let title: String

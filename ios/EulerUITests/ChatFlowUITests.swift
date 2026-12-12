@@ -161,8 +161,13 @@ final class ChatFlowUITests: XCTestCase {
         reply.press(forDuration: 1)
         app.buttons["View trace"].tap()
         XCTAssertTrue(app.navigationBars["Execution Trace"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["bash"].exists)
+        let bash = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "bash")).firstMatch
+        XCTAssertTrue(bash.exists)
         XCTAssertTrue(app.staticTexts["echo approved"].exists, "The command reads as typed, not as JSON")
+        bash.tap()
+        XCTAssertTrue(app.buttons["Copy arguments"].waitForExistence(timeout: 2))
+        bash.tap()
+        XCTAssertTrue(app.buttons["Copy arguments"].waitForNonExistence(timeout: 2))
         app.buttons["Close"].tap()
         XCTAssertTrue(app.navigationBars["Execution Trace"].waitForNonExistence(timeout: 5))
     }
