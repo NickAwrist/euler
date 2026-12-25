@@ -38,5 +38,7 @@ struct LiveReplyTests {
         running.steps = [Euler_V1_Step(), { var step = Euler_V1_Step(); step.kind = .toolCall; return step }()]
         live.show(running, coalesce: false)
         #expect(live.steps.map(\.kind) == [.toolCall])
+        live.show(nil, coalesce: false)
+        #expect(live.steps.isEmpty)
     }
 }

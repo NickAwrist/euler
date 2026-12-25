@@ -32,7 +32,7 @@ struct Palette: Equatable {
         mark: Color(hex: 0xD4AF37), code: .xcode
     )
 
-    /// Ephemeral chats, as the web's amber-400.
+    /// Ephemeral chats and a nearly full context, as the web's amber-400.
     static let ephemeral = Color(hex: 0xFBBF24)
     /// Favorite stars and the New badge.
     static let favorite = Color(hex: 0xC6AD65)

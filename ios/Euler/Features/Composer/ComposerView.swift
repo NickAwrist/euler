@@ -61,8 +61,14 @@ struct ComposerView: View {
                     ThinkingMenu(model: model)
                     Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 6)
+                .padding(.leading, 6)
+                // Holds the context indicator, centered under the send button, so it
+                // appears without a shift.
+                .padding(.trailing, ContextIndicator.width + 2)
                 .frame(height: 42)
+                .overlay(alignment: .trailing) {
+                    if let chat = target.chat { ContextIndicator(chat: chat, model: model).padding(.trailing, 2) }
+                }
             }
             .background(palette.surface, in: .rect(cornerRadius: 20))
             .overlay(RoundedRectangle(cornerRadius: 20).stroke(focused.wrappedValue ? palette.border : palette.borderSubtle))
