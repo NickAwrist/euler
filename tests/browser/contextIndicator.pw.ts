@@ -62,24 +62,30 @@ async function expectNextToRing(page: Page, text: string) {
   const bounds = async (locator: Locator) => {
     const box = await locator.boundingBox();
     if (!box) throw new Error("not visible");
-    return { ...box, right: box.x + box.width, middle: box.y + box.height / 2 };
+    return { ...box, right: box.x + box.width };
   };
   const circle = await bounds(ring(page).locator("circle").first());
   const box = await bounds(numbers);
-  const arrow = await bounds(numbers.locator("span"));
+  const arrow = await bounds(numbers.locator("xpath=following-sibling::span"));
   // Stop takes the place of Send during a turn.
-  const send = await bounds(
+  const sendIcon = await bounds(
     page
       .getByRole("button", { name: /^(Send message|Stop generation)$/ })
-      .first(),
+      .first()
+      .locator("svg"),
   );
-  // The arrow spans the space between the box and the ring, level with both.
-  expect(arrow.x).toBeLessThan(box.right);
-  expect(circle.x - arrow.right).toBeGreaterThan(3);
-  expect(circle.x - arrow.right).toBeLessThan(7);
-  expect(Math.abs(arrow.middle - circle.middle)).toBeLessThan(1);
-  expect(Math.abs(box.middle - circle.middle)).toBeLessThan(1);
-  expect(box.y).toBeGreaterThan(send.y + send.height);
+  // The arrow spans the space between the box and the ring, in line with it.
+  const arrowBottom = arrow.y + arrow.height;
+  expect(arrow.y).toBeLessThan(box.y + box.height);
+  expect(circle.y - arrowBottom).toBeGreaterThan(2);
+  expect(circle.y - arrowBottom).toBeLessThan(6);
+  expect(
+    Math.abs(arrow.x + arrow.width / 2 - circle.x - circle.width / 2),
+  ).toBeLessThan(1);
+  expect(box.x).toBeLessThan(arrow.x);
+  expect(box.right).toBeGreaterThan(arrow.right);
+  // The icon's box has some empty space at the bottom.
+  expect(box.y).toBeGreaterThan(sendIcon.y + sendIcon.height - 2);
 }
 
 test.describe("context indicator", { tag: "@desktop" }, () => {

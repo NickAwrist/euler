@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ContextUsage } from "../lib/contextUsage";
 import { cx } from "../styles";
 import { compactNumber } from "./ModelCapabilityIcons";
@@ -7,15 +7,17 @@ const RADIUS = 6;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 
 const TOUCH_VISIBLE_MS = 3_000;
+const EDGE_MARGIN = 8;
 
 /**
  * A ring showing how full the context is, with the numbers in a tooltip that
- * points at it on hover, keyboard focus, tap or hold. The tooltip opens to the
- * left because the Send button is right above the ring.
+ * points at it on hover, keyboard focus, tap or hold. The tooltip floats over
+ * the lower edge of the Send button, just clear of the button's arrow.
  */
 export function ContextIndicator({ usage }: { usage: ContextUsage }) {
   const { used, limit, nearLimit } = usage;
   const buttonRef = useRef<HTMLButtonElement>(null);
+  const boxRef = useRef<HTMLSpanElement>(null);
   // "brief" follows a touch, which has no leave event to close the tooltip.
   const [tooltip, setTooltip] = useState<"closed" | "open" | "brief">("closed");
   const label = `${compactNumber.format(used)} of ${compactNumber.format(limit)} tokens`;
@@ -45,6 +47,16 @@ export function ContextIndicator({ usage }: { usage: ContextUsage }) {
       document.removeEventListener("keydown", onKeyDown);
     };
   }, [tooltip]);
+
+  // Center the box on the ring, or as near as the chat's right edge allows.
+  useLayoutEffect(() => {
+    const ring = buttonRef.current?.getBoundingClientRect();
+    const box = boxRef.current;
+    const chat = box?.closest("main")?.getBoundingClientRect();
+    if (!ring || !box || !chat) return;
+    const room = chat.right - EDGE_MARGIN - (ring.left + ring.width / 2);
+    box.style.right = `${ring.width / 2 - Math.min(box.offsetWidth / 2, room)}px`;
+  }, [tooltip, label]);
 
   const onTouchEnd = (event: React.PointerEvent) => {
     if (event.pointerType !== "mouse") setTooltip("brief");
@@ -100,13 +112,15 @@ export function ContextIndicator({ usage }: { usage: ContextUsage }) {
         </svg>
       </button>
       {tooltip !== "closed" && (
-        <span
-          // The button's name already says this.
-          aria-hidden="true"
-          className="pointer-events-none absolute right-[31px] top-1/2 z-30 -translate-y-1/2 whitespace-nowrap rounded-md border border-muted-foreground/50 bg-border px-1.5 py-0.5 text-[0.6875rem] leading-4 text-foreground shadow-[0_0_0_2px_var(--color-surface),0_4px_14px_#000c]"
-        >
-          {label}
-          <span className="absolute -right-[4.5px] top-1/2 size-2 -translate-y-1/2 rotate-45 border-r border-t border-muted-foreground/50 bg-border" />
+        // The button's name already says this.
+        <span aria-hidden="true" className="pointer-events-none">
+          <span
+            ref={boxRef}
+            className="absolute bottom-full z-30 whitespace-nowrap rounded-md border border-muted-foreground/50 bg-border px-1.5 py-px text-[0.6875rem] leading-4 text-foreground shadow-[0_0_0_1px_var(--color-surface),0_4px_14px_#000c]"
+          >
+            {label}
+          </span>
+          <span className="absolute -top-[3.5px] left-1/2 z-30 size-1.5 -translate-x-1/2 rotate-45 border-b border-r border-muted-foreground/50 bg-border" />
         </span>
       )}
     </span>
