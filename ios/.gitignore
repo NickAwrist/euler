@@ -3,3 +3,7 @@ build/
 DerivedData/
 *.xcuserstate
 xcuserdata/
+
+# Generated from project.yml by XcodeGen
+Info.plist
+*.entitlements
