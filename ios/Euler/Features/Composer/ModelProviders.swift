@@ -5,7 +5,7 @@ import SwiftUI
 /// one group per OpenRouter lab. A port of ui/components/modelProviders.ts.
 struct ModelProviderGroup: Identifiable {
     let id: String
-    let name: String
+    var name: String
     /// An asset in Assets.xcassets/Providers, copied from the web's public/icons.
     let icon: ProviderIconAsset?
     var models: [Euler_V1_Model]
@@ -22,13 +22,25 @@ struct ModelProviderGroup: Identifiable {
             }
             groups[id]?.models.append(model)
         }
+        let nameCounts = Dictionary(groups.values.map { ($0.name, 1) }, uniquingKeysWith: +)
         let providers = groups.values
             .map { group in
                 var group = group
+                if nameCounts[group.name, default: 0] > 1 {
+                    if group.id.hasPrefix("vercel_gateway:") {
+                        group.name += " (Vercel)"
+                    } else if group.id.hasPrefix("openrouter:") {
+                        group.name += " (OpenRouter)"
+                    }
+                }
                 group.models.sort(by: Euler_V1_Model.precedes)
                 return group
             }
-            .sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
+            .sorted {
+                // Dictionary order varies, so equal names need a fixed order.
+                let order = $0.name.localizedCompare($1.name)
+                return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
+            }
         let favorites = ModelProviderGroup(
             id: favoritesID,
             name: "Favorites",
