@@ -16,7 +16,9 @@ struct ModelProviderTests {
         model.lab = lab
         model.favorite = favorite
         model.configured = configured
-        if id.hasPrefix("openrouter:") { model.route = String(id.dropFirst("openrouter:".count)) }
+        for prefix in ["openrouter:", "vercel_gateway:"] where id.hasPrefix(prefix) {
+            model.route = String(id.dropFirst(prefix.count))
+        }
         if let created { model.created = .init(seconds: created) }
         return model
     }
@@ -31,6 +33,21 @@ struct ModelProviderTests {
         #expect(groups.map(\.name) == ["Favorites", "Anthropic", "ChatGPT", "Google", "Ollama"])
         #expect(groups[0].models.map(\.id) == ["qwen3:8b"])
         #expect(groups.map(\.icon) == [nil, .claude, .codex, .gemini, .ollama])
+    }
+
+    @Test func groupsSharingANameKeepAFixedOrder() {
+        let models = [
+            model("vercel_gateway:anthropic/claude", .vercelGateway, lab: "Anthropic"),
+            model("openrouter:anthropic/claude", .openrouter, lab: "Anthropic"),
+            model("openrouter:meta-llama/llama", .openrouter, lab: "Meta"),
+            model("openrouter:meta/muse", .openrouter, lab: "Meta"),
+        ]
+        // The order used to change between calls, so one call could pass by luck.
+        for _ in 0..<50 {
+            let groups = ModelProviderGroup.groups(models).dropFirst()
+            #expect(groups.map(\.name) == ["Anthropic (OpenRouter)", "Anthropic (Vercel)", "Meta (OpenRouter)", "Meta (OpenRouter)"])
+            #expect(groups.map(\.id) == ["openrouter:anthropic", "vercel_gateway:anthropic", "openrouter:meta", "openrouter:meta-llama"])
+        }
     }
 
     @Test func sortsFavoritesThenNewestThenName() {
