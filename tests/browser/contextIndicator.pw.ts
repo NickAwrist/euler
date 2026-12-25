@@ -90,6 +90,7 @@ test.describe("context indicator", { tag: "@desktop" }, () => {
     await expect(numbers).toHaveCount(0);
     await ring(page).hover();
     await expect(numbers).toBeVisible();
+    expect(await layout()).toEqual(before);
     await page.mouse.move(0, 0);
     await expect(numbers).toHaveCount(0);
 
@@ -151,19 +152,83 @@ test.describe("context indicator", { tag: "@desktop" }, () => {
   });
 });
 
-test(
-  "context numbers open with a tap and close with a tap elsewhere",
-  { tag: "@mobile" },
-  async ({ page, app }) => {
+test.describe("context tooltip by touch", { tag: "@mobile" }, () => {
+  test("a tap shows the numbers until a tap elsewhere or a few seconds pass", async ({
+    page,
+    app,
+  }) => {
     setupChat(app, 30_000);
+    await page.clock.install();
     await page.goto("/run/chat");
     const numbers = page.getByText("30K of 33K tokens", { exact: true });
     await ring(page).tap();
     await expect(numbers).toBeVisible();
     await page.getByText("Hi there").tap();
-    await expect(numbers).toHaveCount(0);
-  },
-);
+    await expect(numbers).toHaveCount(0, { timeout: 1_000 });
+
+    await ring(page).tap();
+    await expect(numbers).toBeVisible();
+    await page.clock.runFor(2_000);
+    await expect(numbers).toBeVisible();
+    await page.clock.runFor(1_000);
+    await expect(numbers).toHaveCount(0, { timeout: 500 });
+  });
+
+  test("a press and hold shows the numbers without a menu or selected text", async ({
+    page,
+    app,
+  }) => {
+    setupChat(app, 30_000);
+    await page.clock.install();
+    await page.goto("/run/chat");
+    const bounds = await ring(page).boundingBox();
+    if (!bounds) throw new Error("not visible");
+    const session = await page.context().newCDPSession(page);
+    await session.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [
+        { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 },
+      ],
+    });
+    await page.clock.runFor(5_000);
+    // Emulated touches don't raise the event that opens the browser's menu.
+    const menuAllowed = await ring(page).evaluate((button) =>
+      button.dispatchEvent(
+        new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
+      ),
+    );
+    expect(menuAllowed).toBe(false);
+    const numbers = page.getByText("30K of 33K tokens", { exact: true });
+    await expect(numbers).toBeVisible();
+    expect(await page.evaluate(() => getSelection()?.toString())).toBe("");
+    await session.send("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      touchPoints: [],
+    });
+    await expect(numbers).toBeVisible();
+    await page.clock.runFor(3_000);
+    await expect(numbers).toHaveCount(0, { timeout: 500 });
+  });
+
+  test("the numbers float above a tall composer inside a narrow screen", async ({
+    page,
+    app,
+  }) => {
+    await page.setViewportSize({ width: 320, height: 700 });
+    setupChat(app, 30_000);
+    await page.goto("/run/chat");
+    const composer = page.locator("form");
+    await composer.locator("textarea").fill("line\n".repeat(12));
+    const before = await composer.boundingBox();
+    await ring(page).tap();
+    const numbers = page.getByText("30K of 33K tokens", { exact: true });
+    await expect(numbers).toBeInViewport({ ratio: 1 });
+    const tooltip = await numbers.boundingBox();
+    expect(await composer.boundingBox()).toEqual(before);
+    if (!tooltip || !before) throw new Error("not visible");
+    expect(tooltip.y + tooltip.height).toBeLessThan(before.y);
+  });
+});
 
 test(
   "the context indicator stays clear of a long model name and thinking level",

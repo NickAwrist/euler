@@ -487,7 +487,7 @@ export function RunInputDock({
         </div>
         {/* The right padding holds the context indicator, so it appears without a shift. */}
         <div
-          className="relative flex min-w-0 items-center gap-1 border-t border-border-subtle pr-10 pt-1"
+          className="flex min-w-0 items-center gap-1 border-t border-border-subtle pr-10 pt-1"
           aria-label="Chat settings"
         >
           <ModelSelectBar

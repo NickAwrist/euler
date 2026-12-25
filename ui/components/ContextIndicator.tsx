@@ -6,54 +6,77 @@ import { compactNumber } from "./ModelCapabilityIcons";
 const RADIUS = 6;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 
-/** A ring showing how full the context is, with the numbers on hover, focus or tap. */
+const TOUCH_VISIBLE_MS = 3_000;
+
+/**
+ * A ring showing how full the context is, with the numbers in a tooltip above
+ * the composer on hover, keyboard focus, tap or hold. Both are placed against
+ * the composer, their nearest positioned ancestor.
+ */
 export function ContextIndicator({ usage }: { usage: ContextUsage }) {
   const { used, limit, nearLimit } = usage;
-  const rootRef = useRef<HTMLSpanElement>(null);
-  const [open, setOpen] = useState(false);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  // "brief" follows a touch, which has no leave event to close the tooltip.
+  const [tooltip, setTooltip] = useState<"closed" | "open" | "brief">("closed");
   const label = `${compactNumber.format(used)} of ${compactNumber.format(limit)} tokens`;
 
   useEffect(() => {
-    if (!open) return;
+    if (tooltip === "closed") return;
+    const close = () => setTooltip("closed");
     // Safari doesn't focus a tapped button, so blur alone can't close it.
     const onPointerDown = (event: PointerEvent) => {
       if (
         event.target instanceof Node &&
-        rootRef.current?.contains(event.target)
+        buttonRef.current?.contains(event.target)
       )
         return;
-      setOpen(false);
+      close();
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
+      if (event.key === "Escape") close();
     };
+    const timer =
+      tooltip === "brief" ? setTimeout(close, TOUCH_VISIBLE_MS) : undefined;
     document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("keydown", onKeyDown);
     return () => {
+      clearTimeout(timer);
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [open]);
+  }, [tooltip]);
+
+  const onTouchEnd = (event: React.PointerEvent) => {
+    if (event.pointerType !== "mouse") setTooltip("brief");
+  };
 
   return (
-    <span
-      ref={rootRef}
-      className="absolute bottom-0 right-1 size-7"
-      onPointerEnter={(event) => {
-        if (event.pointerType === "mouse") setOpen(true);
-      }}
-      onPointerLeave={(event) => {
-        if (event.pointerType === "mouse") setOpen(false);
-      }}
-    >
+    <>
       <button
+        ref={buttonRef}
         type="button"
         aria-label={`Context: ${label}`}
-        onClick={() => setOpen(true)}
-        onFocus={() => setOpen(true)}
-        onBlur={() => setOpen(false)}
+        onPointerEnter={(event) => {
+          if (event.pointerType === "mouse") setTooltip("open");
+        }}
+        onPointerLeave={(event) => {
+          if (event.pointerType === "mouse") setTooltip("closed");
+        }}
+        onPointerDown={() => setTooltip("open")}
+        onPointerUp={onTouchEnd}
+        onPointerCancel={onTouchEnd}
+        onClick={() =>
+          setTooltip((shown) => (shown === "closed" ? "open" : shown))
+        }
+        // A press and hold must not open the browser's menu.
+        onContextMenu={(event) => event.preventDefault()}
+        onFocus={(event) => {
+          // A touched button keeps focus, and gets it again with the window.
+          if (event.currentTarget.matches(":focus-visible")) setTooltip("open");
+        }}
+        onBlur={() => setTooltip("closed")}
         className={cx(
-          "flex size-7 items-center justify-center rounded-lg outline-none focus-visible:outline-2 focus-visible:outline-accent-ring",
+          "absolute bottom-1 right-3.5 flex size-7 select-none items-center justify-center rounded-lg outline-none [-webkit-touch-callout:none] focus-visible:outline-2 focus-visible:outline-accent-ring",
           nearLimit ? "text-amber-400" : "text-muted-foreground",
         )}
       >
@@ -76,17 +99,15 @@ export function ContextIndicator({ usage }: { usage: ContextUsage }) {
           />
         </svg>
       </button>
-      {open && (
+      {tooltip !== "closed" && (
         <span
           // The button's name already says this.
           aria-hidden="true"
-          className="absolute inset-y-0 right-full z-30 flex items-center pr-1"
+          className="pointer-events-none absolute bottom-[calc(100%+6px)] right-0 z-30 whitespace-nowrap rounded-md border border-border bg-surface px-1.5 py-0.5 text-[0.6875rem] leading-4 text-foreground shadow-[0_3px_12px_#0004]"
         >
-          <span className="whitespace-nowrap rounded-md border border-border bg-surface px-2 py-1 text-xs text-foreground">
-            {label}
-          </span>
+          {label}
         </span>
       )}
-    </span>
+    </>
   );
 }
