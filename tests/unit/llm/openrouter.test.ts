@@ -1,7 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { RunContext } from "../../../src/RunContext";
 import { BaseAgent } from "../../../src/agents/BaseAgent";
-import { streamOpenRouterChat } from "../../../src/llm/openRouterProvider";
+import { setVercelGatewayApiKey } from "../../../src/db/index";
+import {
+  streamOpenRouterChat,
+  streamVercelGatewayChat,
+} from "../../../src/llm/openRouterProvider";
 import type { LlmStreamChunk } from "../../../src/llm/types";
 import { permissionService } from "../../../src/permissions/PermissionService";
 import { useScriptedModel } from "../../support/model";
@@ -34,6 +38,31 @@ describe("OpenRouter provider", () => {
         expect(body.cache_control).toEqual({ type: "ephemeral" });
       } else {
         expect(body).not.toHaveProperty("cache_control");
+      }
+    },
+  );
+
+  test.each(["anthropic/claude-sonnet-4", "openai/gpt-5.4-mini"])(
+    "asks Vercel AI Gateway to cache prompts only for Anthropic: %s",
+    async (route) => {
+      setVercelGatewayApiKey("vck-test");
+      const model = useScriptedModel({ configureKey: false });
+      model.reply({ text: "ok" });
+      const stream = await streamVercelGatewayChat({
+        model: route,
+        messages: [{ role: "user", content: "Hello" }],
+        tools: [],
+      });
+      for await (const _chunk of stream);
+
+      const body = model.requests[0]!.body;
+      expect(body).not.toHaveProperty("cache_control");
+      if (route.startsWith("anthropic/")) {
+        expect(body).toHaveProperty("providerOptions", {
+          gateway: { caching: "auto" },
+        });
+      } else {
+        expect(body).not.toHaveProperty("providerOptions");
       }
     },
   );

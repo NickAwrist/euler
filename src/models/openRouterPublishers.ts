@@ -17,6 +17,7 @@ const PUBLISHER_NAMES: Record<string, string> = {
   openai: "OpenAI",
   perplexity: "Perplexity",
   qwen: "Qwen",
+  spacexai: "xAI",
   xai: "xAI",
   "x-ai": "xAI",
   zai: "Z.ai",
@@ -62,7 +63,7 @@ export const POPULAR_VERCEL_PUBLISHERS = [
   "deepseek",
   "meta",
   "mistral",
-  "xai",
+  "spacexai",
   "alibaba",
   "moonshotai",
 ].map((id) => ({ id, name: publisherName(id) }));

@@ -70,7 +70,7 @@ struct ModelPickerSheet: View {
                         }
                         Button {
                             dismiss()
-                            openSettings(.openRouter)
+                            openSettings(current.id.hasPrefix("vercel_gateway:") ? .vercelGateway : .openRouter)
                         } label: {
                             Text("Choose models")
                                 .font(.subheadline)
@@ -248,7 +248,7 @@ private struct ModelPickerRow: View {
     }
 }
 
-/// Marks a model OpenRouter added recently.
+/// Marks a model its catalog added recently.
 struct NewBadge: View {
     @Environment(\.palette) private var palette
 

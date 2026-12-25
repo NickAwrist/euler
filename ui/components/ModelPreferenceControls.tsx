@@ -109,7 +109,7 @@ export function PreferenceNotice({
 export function NewBadge({ className }: { className?: string }) {
   return (
     <span
-      title={`Added to OpenRouter in the last ${NEW_MODEL_DAYS} days`}
+      title={`Added in the last ${NEW_MODEL_DAYS} days`}
       className={cx(
         "shrink-0 rounded border border-[#c6ad65]/25 bg-background px-1.5 py-0.5 font-medium leading-none text-[#c6ad65]",
         "text-[10px]",
