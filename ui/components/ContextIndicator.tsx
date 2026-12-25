@@ -38,7 +38,7 @@ export function ContextIndicator({ usage }: { usage: ContextUsage }) {
   return (
     <span
       ref={rootRef}
-      className="relative flex size-7"
+      className="absolute bottom-0 right-1 size-7"
       onPointerEnter={(event) => {
         if (event.pointerType === "mouse") setOpen(true);
       }}

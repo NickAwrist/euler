@@ -485,8 +485,9 @@ export function RunInputDock({
             />
           )}
         </div>
+        {/* The right padding holds the context indicator, so it appears without a shift. */}
         <div
-          className="flex min-w-0 items-center gap-1 border-t border-border-subtle pt-1"
+          className="relative flex min-w-0 items-center gap-1 border-t border-border-subtle pr-10 pt-1"
           aria-label="Chat settings"
         >
           <ModelSelectBar
@@ -512,10 +513,7 @@ export function RunInputDock({
                 />
               </>
             )}
-          {/* Always takes its space, so the indicator appears without a shift. */}
-          <div className="ml-auto flex h-7 w-9 shrink-0 justify-center">
-            {contextUsage && <ContextIndicator usage={contextUsage} />}
-          </div>
+          {contextUsage && <ContextIndicator usage={contextUsage} />}
         </div>
       </form>
     </div>
