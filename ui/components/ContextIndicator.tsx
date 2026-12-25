@@ -9,9 +9,9 @@ const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 const TOUCH_VISIBLE_MS = 3_000;
 
 /**
- * A ring showing how full the context is, with the numbers in a tooltip above
- * the composer on hover, keyboard focus, tap or hold. Both are placed against
- * the composer, their nearest positioned ancestor.
+ * A ring showing how full the context is, with the numbers in a tooltip that
+ * points at it on hover, keyboard focus, tap or hold. The tooltip opens to the
+ * left because the Send button is right above the ring.
  */
 export function ContextIndicator({ usage }: { usage: ContextUsage }) {
   const { used, limit, nearLimit } = usage;
@@ -51,7 +51,7 @@ export function ContextIndicator({ usage }: { usage: ContextUsage }) {
   };
 
   return (
-    <>
+    <span className="absolute bottom-0 right-1 size-7">
       <button
         ref={buttonRef}
         type="button"
@@ -76,7 +76,7 @@ export function ContextIndicator({ usage }: { usage: ContextUsage }) {
         }}
         onBlur={() => setTooltip("closed")}
         className={cx(
-          "absolute bottom-1 right-3.5 flex size-7 select-none items-center justify-center rounded-lg outline-none [-webkit-touch-callout:none] focus-visible:outline-2 focus-visible:outline-accent-ring",
+          "flex size-7 select-none items-center justify-center rounded-lg outline-none [-webkit-touch-callout:none] focus-visible:outline-2 focus-visible:outline-accent-ring",
           nearLimit ? "text-amber-400" : "text-muted-foreground",
         )}
       >
@@ -103,11 +103,12 @@ export function ContextIndicator({ usage }: { usage: ContextUsage }) {
         <span
           // The button's name already says this.
           aria-hidden="true"
-          className="pointer-events-none absolute bottom-[calc(100%+6px)] right-0 z-30 whitespace-nowrap rounded-md border border-border bg-surface px-1.5 py-0.5 text-[0.6875rem] leading-4 text-foreground shadow-[0_3px_12px_#0004]"
+          className="pointer-events-none absolute right-[31px] top-1/2 z-30 -translate-y-1/2 whitespace-nowrap rounded-md border border-muted-foreground/50 bg-border px-1.5 py-0.5 text-[0.6875rem] leading-4 text-foreground shadow-[0_0_0_2px_var(--color-surface),0_4px_14px_#000c]"
         >
           {label}
+          <span className="absolute -right-[4.5px] top-1/2 size-2 -translate-y-1/2 rotate-45 border-r border-t border-muted-foreground/50 bg-border" />
         </span>
       )}
-    </>
+    </span>
   );
 }

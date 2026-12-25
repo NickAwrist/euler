@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { Agent_Kind, Agent_Status } from "../../src/gen/euler/v1/agent_pb";
 import { PreferenceService } from "../../src/gen/euler/v1/preferences_pb";
 import {
@@ -56,6 +56,32 @@ function setupChat(app: MockApp, promptTokens: number) {
 
 const ring = (page: Page) => page.getByRole("button", { name: /^Context: / });
 
+async function expectNextToRing(page: Page, text: string) {
+  const numbers = page.getByText(text, { exact: true });
+  await expect(numbers).toBeInViewport({ ratio: 1 });
+  const bounds = async (locator: Locator) => {
+    const box = await locator.boundingBox();
+    if (!box) throw new Error("not visible");
+    return { ...box, right: box.x + box.width, middle: box.y + box.height / 2 };
+  };
+  const circle = await bounds(ring(page).locator("circle").first());
+  const box = await bounds(numbers);
+  const arrow = await bounds(numbers.locator("span"));
+  // Stop takes the place of Send during a turn.
+  const send = await bounds(
+    page
+      .getByRole("button", { name: /^(Send message|Stop generation)$/ })
+      .first(),
+  );
+  // The arrow spans the space between the box and the ring, level with both.
+  expect(arrow.x).toBeLessThan(box.right);
+  expect(circle.x - arrow.right).toBeGreaterThan(3);
+  expect(circle.x - arrow.right).toBeLessThan(7);
+  expect(Math.abs(arrow.middle - circle.middle)).toBeLessThan(1);
+  expect(Math.abs(box.middle - circle.middle)).toBeLessThan(1);
+  expect(box.y).toBeGreaterThan(send.y + send.height);
+}
+
 test.describe("context indicator", { tag: "@desktop" }, () => {
   test("appears during a turn without moving the composer and shows its numbers on hover and focus", async ({
     page,
@@ -89,9 +115,9 @@ test.describe("context indicator", { tag: "@desktop" }, () => {
     const numbers = page.getByText("18K of 33K tokens", { exact: true });
     await expect(numbers).toHaveCount(0);
     await ring(page).hover();
-    await expect(numbers).toBeVisible();
+    await expectNextToRing(page, "18K of 33K tokens");
     expect(await layout()).toEqual(before);
-    await page.mouse.move(0, 0);
+    await page.getByRole("button", { name: "Stop" }).hover();
     await expect(numbers).toHaveCount(0);
 
     await page.locator("#run-model").focus();
@@ -210,24 +236,21 @@ test.describe("context tooltip by touch", { tag: "@mobile" }, () => {
     await expect(numbers).toHaveCount(0, { timeout: 500 });
   });
 
-  test("the numbers float above a tall composer inside a narrow screen", async ({
-    page,
-    app,
-  }) => {
-    await page.setViewportSize({ width: 320, height: 700 });
-    setupChat(app, 30_000);
-    await page.goto("/run/chat");
-    const composer = page.locator("form");
-    await composer.locator("textarea").fill("line\n".repeat(12));
-    const before = await composer.boundingBox();
-    await ring(page).tap();
-    const numbers = page.getByText("30K of 33K tokens", { exact: true });
-    await expect(numbers).toBeInViewport({ ratio: 1 });
-    const tooltip = await numbers.boundingBox();
-    expect(await composer.boundingBox()).toEqual(before);
-    if (!tooltip || !before) throw new Error("not visible");
-    expect(tooltip.y + tooltip.height).toBeLessThan(before.y);
-  });
+  for (const width of [320, 390])
+    test(`the numbers sit next to the ring and point at it at ${width}px`, async ({
+      page,
+      app,
+    }) => {
+      await page.setViewportSize({ width, height: 700 });
+      setupChat(app, 30_000);
+      await page.goto("/run/chat");
+      const composer = page.locator("form");
+      await composer.locator("textarea").fill("line\n".repeat(12));
+      const before = await composer.boundingBox();
+      await ring(page).tap();
+      await expectNextToRing(page, "30K of 33K tokens");
+      expect(await composer.boundingBox()).toEqual(before);
+    });
 });
 
 test(
