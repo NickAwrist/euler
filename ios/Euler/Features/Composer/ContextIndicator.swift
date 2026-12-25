@@ -65,6 +65,15 @@ private struct ContextRing: View {
                     .transition(GrowFromRing(centerInset: Self.centerInset, scale: reduceMotion ? 1 : 0.98))
             }
         }
+        // Ties the numbers to the ring while they're open.
+        .background(alignment: .bottomTrailing) {
+            RoundedRectangle(cornerRadius: 8)
+                .fill(palette.border.opacity(0.6))
+                .frame(width: 28, height: 28)
+                .padding(.trailing, Self.centerInset.width - 14)
+                .padding(.bottom, Self.centerInset.height - 14)
+                .opacity(shown ? 1 : 0)
+        }
         .animation(.easeOut(duration: 0.15), value: shown)
         .onChange(of: pressing) { if pressing { shown = true } }
         // Counts from the finger lifting.
