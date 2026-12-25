@@ -62,13 +62,15 @@ export function chatGptInput(
     ];
   });
 }
+// Error details only word a message, so an odd one must not break the stream.
+const errorTextSchema = z.string().nullish().catch(null);
 const errorSchema = z.object({
-  code: z.string().nullish(),
-  message: z.string().nullish(),
+  code: errorTextSchema,
+  message: errorTextSchema,
 });
 const eventSchema = errorSchema.extend({
   // An "error" event carries its fields itself or nests them.
-  error: errorSchema.nullish(),
+  error: errorSchema.nullish().catch(null),
   type: z.string(),
   delta: z.string().optional(),
   item: z
@@ -86,8 +88,11 @@ const eventSchema = errorSchema.extend({
     .optional(),
   response: z
     .object({
-      error: errorSchema.nullish(),
-      incomplete_details: z.object({ reason: z.string().nullish() }).nullish(),
+      error: errorSchema.nullish().catch(null),
+      incomplete_details: z
+        .object({ reason: errorTextSchema })
+        .nullish()
+        .catch(null),
       usage: z
         .object({
           input_tokens: z.number(),
@@ -154,8 +159,8 @@ export async function* chatGptChunks(
         ) {
           const error = event.response?.error ?? event.error ?? event;
           const code =
-            error.code ??
-            event.response?.incomplete_details?.reason ??
+            error.code ||
+            event.response?.incomplete_details?.reason ||
             event.type;
           const reason = providerReason({ error }, accessToken);
           throw new Error(

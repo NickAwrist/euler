@@ -323,6 +323,10 @@ test.each([
     },
     "ChatGPT inference failed (max_output_tokens)",
   ],
+  [
+    { type: "error", code: 500, message: "Broken.", error: "unexpected" },
+    "ChatGPT inference failed (error): Broken.",
+  ],
 ])(
   "a streamed ChatGPT failure carries its code and reason: %j",
   async (event, message) => {

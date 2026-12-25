@@ -35,13 +35,13 @@ async function readJson(response: Response): Promise<unknown> {
   let text = "";
   let size = 0;
   try {
-    while (size <= MAX_BODY_BYTES) {
+    while (true) {
       const { done, value } = await reader.read();
       if (done) return JSON.parse(text + decoder.decode());
       size += value.byteLength;
+      if (size > MAX_BODY_BYTES) return null;
       text += decoder.decode(value, { stream: true });
     }
-    return null;
   } catch {
     return null;
   } finally {

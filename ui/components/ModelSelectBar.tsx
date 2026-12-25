@@ -171,7 +171,7 @@ export function ModelSelectBar({
       id={menuId}
       disabled={disabled}
       ariaLabel="Choose model"
-      containerClassName="min-w-0 max-w-[60%]"
+      containerClassName="min-w-0 max-w-[60%] shrink!"
       panelClassName="model-picker"
       maxHeight={320}
       onOpenChange={(isOpen) => {

@@ -142,7 +142,9 @@ test.describe("context indicator", { tag: "@desktop" }, () => {
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page.getByRole("button", { name: "Ollama", exact: true }).click();
     await page.getByLabel("Context window").selectOption("high");
-    await page.getByRole("button", { name: "Save settings" }).click();
+    const save = page.getByRole("button", { name: "Save settings" });
+    await save.click();
+    await expect(save).toBeHidden();
     await page.getByRole("button", { name: "Back to chat" }).click();
     await expect(page.getByText("Hi there")).toBeVisible();
     await expect(ring(page)).toHaveCount(0);
@@ -160,5 +162,32 @@ test(
     await expect(numbers).toBeVisible();
     await page.getByText("Hi there").tap();
     await expect(numbers).toHaveCount(0);
+  },
+);
+
+test(
+  "the context indicator stays clear of a long model name and thinking level",
+  { tag: "@mobile" },
+  async ({ page, app }) => {
+    await page.setViewportSize({ width: 320, height: 700 });
+    setupChat(app, 30_000);
+    app.models = [
+      ollamaModel("local", {
+        name: "A local model with a very long name",
+        contextLimit: 32_768,
+        reasoning: {
+          mandatory: true,
+          supportedEfforts: ["high", "xhigh"],
+          defaultEffort: "xhigh",
+        },
+      }),
+    ];
+    await page.goto("/run/chat");
+    const thinking = page.getByRole("button", { name: /^Thinking level: / });
+    await expect(thinking).toContainText("Extra High");
+    const level = await thinking.boundingBox();
+    const indicator = await ring(page).boundingBox();
+    if (!level || !indicator) throw new Error("not visible");
+    expect(level.x + level.width).toBeLessThanOrEqual(indicator.x);
   },
 );
