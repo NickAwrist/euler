@@ -56,7 +56,7 @@ function setupChat(app: MockApp, promptTokens: number) {
 
 const ring = (page: Page) => page.getByRole("button", { name: /^Context: / });
 
-async function expectNextToRing(page: Page, text: string) {
+async function expectAboveRing(page: Page, text: string) {
   const numbers = page.getByText(text, { exact: true });
   await expect(numbers).toBeInViewport({ ratio: 1 });
   const bounds = async (locator: Locator) => {
@@ -66,7 +66,6 @@ async function expectNextToRing(page: Page, text: string) {
   };
   const circle = await bounds(ring(page).locator("circle").first());
   const box = await bounds(numbers);
-  const arrow = await bounds(numbers.locator("xpath=following-sibling::span"));
   // Stop takes the place of Send during a turn.
   const sendIcon = await bounds(
     page
@@ -74,16 +73,22 @@ async function expectNextToRing(page: Page, text: string) {
       .first()
       .locator("svg"),
   );
-  // The arrow spans the space between the box and the ring, in line with it.
-  const arrowBottom = arrow.y + arrow.height;
-  expect(arrow.y).toBeLessThan(box.y + box.height);
-  expect(circle.y - arrowBottom).toBeGreaterThan(2);
-  expect(circle.y - arrowBottom).toBeLessThan(6);
-  expect(
-    Math.abs(arrow.x + arrow.width / 2 - circle.x - circle.width / 2),
-  ).toBeLessThan(1);
-  expect(box.x).toBeLessThan(arrow.x);
-  expect(box.right).toBeGreaterThan(arrow.right);
+  const gap = circle.y - (box.y + box.height);
+  expect(gap).toBeGreaterThan(3);
+  expect(gap).toBeLessThan(5);
+  // Centered on the ring, or as near as the chat's right edge allows.
+  const center = circle.x + circle.width / 2;
+  const chat = await bounds(page.getByRole("main"));
+  expect(box.right).toBeCloseTo(
+    Math.min(center + box.width / 2, chat.right - 8),
+    0,
+  );
+  // It grows out of the ring's center.
+  const origin = await numbers.evaluate((node) =>
+    getComputedStyle(node).transformOrigin.split(" ").map(Number.parseFloat),
+  );
+  expect(box.x + origin[0]!).toBeCloseTo(center, 0);
+  expect(box.y + origin[1]!).toBeCloseTo(circle.y + circle.height / 2, 0);
   // The icon's box has some empty space at the bottom.
   expect(box.y).toBeGreaterThan(sendIcon.y + sendIcon.height - 2);
 }
@@ -119,19 +124,19 @@ test.describe("context indicator", { tag: "@desktop" }, () => {
     expect(await layout()).toEqual(before);
 
     const numbers = page.getByText("18K of 33K tokens", { exact: true });
-    await expect(numbers).toHaveCount(0);
+    await expect(numbers).toBeHidden();
     await ring(page).hover();
-    await expectNextToRing(page, "18K of 33K tokens");
+    await expectAboveRing(page, "18K of 33K tokens");
     expect(await layout()).toEqual(before);
     await page.getByRole("button", { name: "Stop" }).hover();
-    await expect(numbers).toHaveCount(0);
+    await expect(numbers).toBeHidden();
 
     await page.locator("#run-model").focus();
     await page.keyboard.press("Tab");
     await expect(ring(page)).toBeFocused();
     await expect(numbers).toBeVisible();
     await page.keyboard.press("Escape");
-    await expect(numbers).toHaveCount(0);
+    await expect(numbers).toBeHidden();
   });
 
   test("follows the selected model", async ({ page, app }) => {
@@ -196,14 +201,14 @@ test.describe("context tooltip by touch", { tag: "@mobile" }, () => {
     await ring(page).tap();
     await expect(numbers).toBeVisible();
     await page.getByText("Hi there").tap();
-    await expect(numbers).toHaveCount(0, { timeout: 1_000 });
+    await expect(numbers).toBeHidden({ timeout: 1_000 });
 
     await ring(page).tap();
     await expect(numbers).toBeVisible();
     await page.clock.runFor(2_000);
     await expect(numbers).toBeVisible();
     await page.clock.runFor(1_000);
-    await expect(numbers).toHaveCount(0, { timeout: 500 });
+    await expect(numbers).toBeHidden({ timeout: 500 });
   });
 
   test("a press and hold shows the numbers without a menu or selected text", async ({
@@ -239,11 +244,11 @@ test.describe("context tooltip by touch", { tag: "@mobile" }, () => {
     });
     await expect(numbers).toBeVisible();
     await page.clock.runFor(3_000);
-    await expect(numbers).toHaveCount(0, { timeout: 500 });
+    await expect(numbers).toBeHidden({ timeout: 500 });
   });
 
   for (const width of [320, 390])
-    test(`the numbers sit next to the ring and point at it at ${width}px`, async ({
+    test(`the numbers sit right above the ring at ${width}px`, async ({
       page,
       app,
     }) => {
@@ -254,10 +259,28 @@ test.describe("context tooltip by touch", { tag: "@mobile" }, () => {
       await composer.locator("textarea").fill("line\n".repeat(12));
       const before = await composer.boundingBox();
       await ring(page).tap();
-      await expectNextToRing(page, "30K of 33K tokens");
+      await expectAboveRing(page, "30K of 33K tokens");
       expect(await composer.boundingBox()).toEqual(before);
     });
 });
+
+test(
+  "the context numbers fade only when motion is allowed",
+  { tag: "@desktop" },
+  async ({ page, app }) => {
+    setupChat(app, 30_000);
+    await page.goto("/run/chat");
+    const numbers = page.getByText("30K of 33K tokens", { exact: true });
+    await expect(numbers).toBeAttached();
+    await expect(numbers).toHaveCSS("transition-property", "none");
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await expect(numbers).toHaveCSS("transition-duration", "0.12s");
+    await ring(page).hover();
+    await expect(numbers).toHaveCSS("opacity", "1");
+    await page.mouse.move(0, 0);
+    await expect(numbers).toBeHidden();
+  },
+);
 
 test(
   "the context indicator stays clear of a long model name and thinking level",

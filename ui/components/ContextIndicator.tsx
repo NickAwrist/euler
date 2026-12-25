@@ -11,8 +11,8 @@ const EDGE_MARGIN = 8;
 
 /**
  * A ring showing how full the context is, with the numbers in a tooltip that
- * points at it on hover, keyboard focus, tap or hold. The tooltip floats over
- * the lower edge of the Send button, just clear of the button's arrow.
+ * grows out of it on hover, keyboard focus, tap or hold. The tooltip floats
+ * over the lower edge of the Send button, just clear of the button's arrow.
  */
 export function ContextIndicator({ usage }: { usage: ContextUsage }) {
   const { used, limit, nearLimit } = usage;
@@ -55,7 +55,10 @@ export function ContextIndicator({ usage }: { usage: ContextUsage }) {
     const chat = box?.closest("main")?.getBoundingClientRect();
     if (!ring || !box || !chat) return;
     const room = chat.right - EDGE_MARGIN - (ring.left + ring.width / 2);
-    box.style.right = `${ring.width / 2 - Math.min(box.offsetWidth / 2, room)}px`;
+    const pastCenter = Math.min(box.offsetWidth / 2, room);
+    box.style.right = `${ring.width / 2 - pastCenter}px`;
+    // Grow from the ring's center, also when the box is off center.
+    box.style.transformOrigin = `${box.offsetWidth - pastCenter}px ${ring.height / 2 - box.offsetTop}px`;
   }, [tooltip, label]);
 
   const onTouchEnd = (event: React.PointerEvent) => {
@@ -111,18 +114,19 @@ export function ContextIndicator({ usage }: { usage: ContextUsage }) {
           />
         </svg>
       </button>
-      {tooltip !== "closed" && (
+      <span
+        ref={boxRef}
         // The button's name already says this.
-        <span aria-hidden="true" className="pointer-events-none">
-          <span
-            ref={boxRef}
-            className="absolute bottom-full z-30 whitespace-nowrap rounded-md border border-muted-foreground/50 bg-border px-1.5 py-px text-[0.6875rem] leading-4 text-foreground shadow-[0_0_0_1px_var(--color-surface),0_4px_14px_#000c]"
-          >
-            {label}
-          </span>
-          <span className="absolute -top-[3.5px] left-1/2 z-30 size-1.5 -translate-x-1/2 rotate-45 border-b border-r border-muted-foreground/50 bg-border" />
-        </span>
-      )}
+        aria-hidden="true"
+        className={cx(
+          "pointer-events-none absolute bottom-[25px] z-30 whitespace-nowrap rounded-md border border-muted-foreground/30 bg-border px-1.5 py-px text-[0.6875rem] leading-4 text-foreground shadow-[0_4px_12px_#0006] transition-[opacity,scale,visibility] duration-[120ms] ease-out motion-reduce:transition-none",
+          tooltip === "closed"
+            ? "invisible scale-[0.98] opacity-0"
+            : "visible scale-100 opacity-100",
+        )}
+      >
+        {label}
+      </span>
     </span>
   );
 }
