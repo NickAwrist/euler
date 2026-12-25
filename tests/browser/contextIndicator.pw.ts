@@ -265,20 +265,26 @@ test.describe("context tooltip by touch", { tag: "@mobile" }, () => {
 });
 
 test(
-  "the context numbers fade only when motion is allowed",
+  "the context numbers and the ring's background fade together, only when motion is allowed",
   { tag: "@desktop" },
   async ({ page, app }) => {
     setupChat(app, 30_000);
     await page.goto("/run/chat");
     const numbers = page.getByText("30K of 33K tokens", { exact: true });
     await expect(numbers).toBeAttached();
-    await expect(numbers).toHaveCSS("transition-property", "none");
+    const closed = "rgba(0, 0, 0, 0)";
+    for (const part of [numbers, ring(page)])
+      await expect(part).toHaveCSS("transition-property", "none");
+    await expect(ring(page)).toHaveCSS("background-color", closed);
     await page.emulateMedia({ reducedMotion: "no-preference" });
-    await expect(numbers).toHaveCSS("transition-duration", "0.12s");
+    for (const part of [numbers, ring(page)])
+      await expect(part).toHaveCSS("transition-duration", "0.12s");
     await ring(page).hover();
     await expect(numbers).toHaveCSS("opacity", "1");
+    await expect(ring(page)).not.toHaveCSS("background-color", closed);
     await page.mouse.move(0, 0);
     await expect(numbers).toBeHidden();
+    await expect(ring(page)).toHaveCSS("background-color", closed);
   },
 );
 

@@ -91,8 +91,9 @@ export function ContextIndicator({ usage }: { usage: ContextUsage }) {
         }}
         onBlur={() => setTooltip("closed")}
         className={cx(
-          "flex size-7 select-none items-center justify-center rounded-lg outline-none [-webkit-touch-callout:none] focus-visible:outline-2 focus-visible:outline-accent-ring",
+          "flex size-7 select-none items-center justify-center rounded-lg outline-none transition-[background-color] duration-[120ms] ease-out motion-reduce:transition-none [-webkit-touch-callout:none] focus-visible:outline-2 focus-visible:outline-accent-ring",
           nearLimit ? "text-amber-400" : "text-muted-foreground",
+          tooltip !== "closed" && "bg-border/60",
         )}
       >
         <svg
