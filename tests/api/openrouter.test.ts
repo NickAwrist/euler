@@ -299,6 +299,11 @@ test("Vercel AI Gateway shares catalog, balance, favorites, and streaming chat",
         supported_parameters: ["tools", "reasoning"],
         pricing: { input: "0.000003", output: "0.000015" },
       },
+      {
+        id: "anthropic/claude-sonnet-4-batch",
+        name: "Claude Sonnet 4 (Batch)",
+        type: "language",
+      },
     ],
   });
 
@@ -329,6 +334,8 @@ test("Vercel AI Gateway shares catalog, balance, favorites, and streaming chat",
     provider: ModelProvider.VERCEL_GATEWAY,
   });
   expect(catalog.catalog?.modelsByPublisher.bfl).toBeUndefined();
+  // Batch routes reject chat requests, so the catalog leaves them out.
+  expect(catalog.catalog?.modelsByPublisher.anthropic?.models).toHaveLength(1);
   expect(catalog.catalog?.modelsByPublisher.anthropic?.models[0]).toMatchObject(
     {
       route: "anthropic/claude-sonnet-4",

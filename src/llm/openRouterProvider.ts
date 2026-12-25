@@ -297,7 +297,8 @@ type GatewayChatConfig = {
   url: string;
   getApiKey: () => string;
   extraHeaders?: Record<string, string>;
-  anthropicCacheControl?: boolean;
+  /** Request fields that turn on prompt caching, which Claude models leave off. */
+  anthropicCaching: Record<string, unknown>;
 };
 
 async function streamGatewayChat(
@@ -319,8 +320,8 @@ async function streamGatewayChat(
     },
     body: JSON.stringify({
       model: request.model,
-      ...(config.anthropicCacheControl && request.model.startsWith("anthropic/")
-        ? { cache_control: { type: "ephemeral" } }
+      ...(request.model.startsWith("anthropic/")
+        ? config.anthropicCaching
         : {}),
       messages: toOpenRouterMessages(request.messages),
       tools: request.tools,
@@ -364,7 +365,7 @@ export function streamOpenRouterChat(
         "HTTP-Referer": "http://localhost",
         "X-Title": "Euler",
       },
-      anthropicCacheControl: true,
+      anthropicCaching: { cache_control: { type: "ephemeral" } },
     },
     request,
   );
@@ -378,6 +379,7 @@ export function streamVercelGatewayChat(
       label: "Vercel AI Gateway",
       url: VERCEL_GATEWAY_CHAT_URL,
       getApiKey: getVercelGatewayApiKey,
+      anthropicCaching: { providerOptions: { gateway: { caching: "auto" } } },
     },
     request,
   );

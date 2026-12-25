@@ -149,9 +149,11 @@ export function normalizeCatalog(payload: unknown): CatalogModel[] {
       : null,
   }));
 }
-/** The live catalog identifies asynchronous routes with the :batch variant. */
+/** Asynchronous routes end in :batch on OpenRouter and -batch on Vercel. */
 export function isBatchRoute(route: string): boolean {
-  return route.split(":").slice(1).includes("batch");
+  return (
+    route.endsWith("-batch") || route.split(":").slice(1).includes("batch")
+  );
 }
 export function isInteractiveModel(model: CatalogModel): boolean {
   return (
