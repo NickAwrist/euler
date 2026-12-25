@@ -5,6 +5,7 @@ import {
   ModelProvider,
 } from "../../src/gen/euler/v1/models_pb";
 import { traceStepsForModal } from "../components/ExecutionTrace";
+import { contextUsage } from "../lib/contextUsage";
 import { linkedChatLabel } from "../lib/sessionLabel";
 import { resolveEffectiveThinkingEffort } from "../lib/thinkingLevel";
 import type {
@@ -177,6 +178,11 @@ export function useRunApp() {
     noProviderAvailable,
     modelSendReady: modelSendReady && sessions.sessionSendReady,
     thinkingEffort: sessions.thinkingEffort,
+    contextUsage: contextUsage(
+      messages,
+      stream.streamingSteps,
+      selectedModelOption,
+    ),
     handleThinkingEffortChange: sessions.handleThinkingEffortChange,
     handleModelChange: sessions.handleModelChange,
     activeExpiresAt: sessions.activeExpiresAt,

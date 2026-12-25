@@ -296,6 +296,17 @@ public nonisolated struct Euler_V1_Model: @unchecked Sendable {
   /// Clears the value of `reasoning`. Subsequent reads from it will return its default value.
   public mutating func clearReasoning() {_uniqueStorage()._reasoning = nil}
 
+  /// Tokens a chat can hold with this model as Euler runs it. For Ollama it
+  /// follows the context window setting. Absent when unknown.
+  public var contextLimit: UInt32 {
+    get {_storage._contextLimit ?? 0}
+    set {_uniqueStorage()._contextLimit = newValue}
+  }
+  /// Returns true if `contextLimit` has been explicitly set.
+  public var hasContextLimit: Bool {_storage._contextLimit != nil}
+  /// Clears the value of `contextLimit`. Subsequent reads from it will return its default value.
+  public mutating func clearContextLimit() {_uniqueStorage()._contextLimit = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public nonisolated enum Availability: SwiftProtobuf.Enum, Swift.CaseIterable {
@@ -592,7 +603,7 @@ nonisolated extension Euler_V1_ModelReasoning: SwiftProtobuf.Message, SwiftProto
 
 nonisolated extension Euler_V1_Model: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Model"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}name\0\u{1}provider\0\u{1}lab\0\u{1}route\0\u{3}publisher_id\0\u{1}favorite\0\u{3}is_new\0\u{1}created\0\u{3}supports_tools\0\u{3}context_length\0\u{3}prompt_price_per_million\0\u{3}completion_price_per_million\0\u{1}availability\0\u{1}configured\0\u{1}size\0\u{3}modified_at\0\u{1}digest\0\u{3}input_capabilities\0\u{1}reasoning\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}name\0\u{1}provider\0\u{1}lab\0\u{1}route\0\u{3}publisher_id\0\u{1}favorite\0\u{3}is_new\0\u{1}created\0\u{3}supports_tools\0\u{3}context_length\0\u{3}prompt_price_per_million\0\u{3}completion_price_per_million\0\u{1}availability\0\u{1}configured\0\u{1}size\0\u{3}modified_at\0\u{1}digest\0\u{3}input_capabilities\0\u{1}reasoning\0\u{3}context_limit\0")
 
   fileprivate class _StorageClass {
     var _id: String = String()
@@ -615,6 +626,7 @@ nonisolated extension Euler_V1_Model: SwiftProtobuf.Message, SwiftProtobuf._Mess
     var _digest: String? = nil
     var _inputCapabilities: [Euler_V1_InputCapability] = []
     var _reasoning: Euler_V1_ModelReasoning? = nil
+    var _contextLimit: UInt32? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -645,6 +657,7 @@ nonisolated extension Euler_V1_Model: SwiftProtobuf.Message, SwiftProtobuf._Mess
       _digest = source._digest
       _inputCapabilities = source._inputCapabilities
       _reasoning = source._reasoning
+      _contextLimit = source._contextLimit
     }
   }
 
@@ -683,6 +696,7 @@ nonisolated extension Euler_V1_Model: SwiftProtobuf.Message, SwiftProtobuf._Mess
         case 18: try { try decoder.decodeSingularStringField(value: &_storage._digest) }()
         case 19: try { try decoder.decodeRepeatedEnumField(value: &_storage._inputCapabilities) }()
         case 20: try { try decoder.decodeSingularMessageField(value: &_storage._reasoning) }()
+        case 21: try { try decoder.decodeSingularUInt32Field(value: &_storage._contextLimit) }()
         default: break
         }
       }
@@ -755,6 +769,9 @@ nonisolated extension Euler_V1_Model: SwiftProtobuf.Message, SwiftProtobuf._Mess
       try { if let v = _storage._reasoning {
         try visitor.visitSingularMessageField(value: v, fieldNumber: 20)
       } }()
+      try { if let v = _storage._contextLimit {
+        try visitor.visitSingularUInt32Field(value: v, fieldNumber: 21)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -784,6 +801,7 @@ nonisolated extension Euler_V1_Model: SwiftProtobuf.Message, SwiftProtobuf._Mess
         if _storage._digest != rhs_storage._digest {return false}
         if _storage._inputCapabilities != rhs_storage._inputCapabilities {return false}
         if _storage._reasoning != rhs_storage._reasoning {return false}
+        if _storage._contextLimit != rhs_storage._contextLimit {return false}
         return true
       }
       if !storagesAreEqual {return false}

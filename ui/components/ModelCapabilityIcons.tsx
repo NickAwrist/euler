@@ -24,7 +24,7 @@ export function modelCapabilities(model: CapabilityModel): ModelCapability[] {
   return capabilities;
 }
 
-const compactNumber = Intl.NumberFormat("en", { notation: "compact" });
+export const compactNumber = Intl.NumberFormat("en", { notation: "compact" });
 
 export function formatContextLength(tokens: number): string {
   return `${compactNumber.format(tokens)} context`;

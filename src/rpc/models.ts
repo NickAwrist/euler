@@ -19,7 +19,7 @@ import {
   type ModelService,
 } from "../gen/euler/v1/models_pb";
 import { type CatalogProvider, gatewayModelId } from "../llm/index";
-import { ollamaReasoning } from "../llm/ollamaProvider";
+import { ollamaContextLimit, ollamaReasoning } from "../llm/ollamaProvider";
 import { chatGptModels, chatGptStatus } from "../models/chatgpt";
 import { listOllamaModels } from "../models/ollamaClient";
 import { openRouterRouteSchema } from "../models/openRouterModels";
@@ -52,7 +52,7 @@ const WIRE_CATALOG_PROVIDER: Record<CatalogProvider, ModelProvider> = {
 async function ollamaModels(owner: string, cached: boolean): Promise<Model[]> {
   const favorites = listModelFavorites(owner);
   const entries = await listOllamaModels({ cached });
-  return entries.map(({ model, capabilities }) => {
+  return entries.map(({ model, capabilities, contextLength }) => {
     const modified = new Date(model.modified_at);
     return create(ModelSchema, {
       id: model.name,
@@ -74,6 +74,7 @@ async function ollamaModels(owner: string, cached: boolean): Promise<Model[]> {
       ],
       supportsTools: capabilities.includes("tools"),
       reasoning: reasoning(ollamaReasoning(capabilities, model.details.family)),
+      contextLimit: ollamaContextLimit(contextLength),
     });
   });
 }
@@ -122,6 +123,7 @@ async function gatewayModels(
         created: timestampFromDate(new Date(model.created * 1000)),
         supportsTools: model.supportsTools,
         contextLength: model.contextLength ?? undefined,
+        contextLimit: model.contextLength ?? undefined,
         promptPricePerMillion: model.promptPricePerMillion ?? undefined,
         completionPricePerMillion: model.completionPricePerMillion ?? undefined,
         availability: AVAILABILITY[model.availability],
@@ -147,6 +149,7 @@ async function chatgptModels(owner: string, cached: boolean) {
       inputCapabilities: [InputCapability.TEXT],
       supportsTools: true,
       reasoning: reasoning(model.reasoning),
+      contextLimit: model.contextWindow ?? undefined,
     }),
   );
 }

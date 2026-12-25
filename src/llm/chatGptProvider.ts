@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { chatGptAccessToken } from "../models/chatgpt";
 import { chatGptReasoningEffortSchema } from "../schemas/chatgpt";
+import { failedResponseMessage, providerReason } from "./providerError";
 import type {
   LlmChatRequest,
   LlmChatStream,
@@ -61,8 +62,13 @@ export function chatGptInput(
     ];
   });
 }
-const eventSchema = z.object({
-  code: z.string().optional(),
+const errorSchema = z.object({
+  code: z.string().nullish(),
+  message: z.string().nullish(),
+});
+const eventSchema = errorSchema.extend({
+  // An "error" event carries its fields itself or nests them.
+  error: errorSchema.nullish(),
   type: z.string(),
   delta: z.string().optional(),
   item: z
@@ -80,7 +86,8 @@ const eventSchema = z.object({
     .optional(),
   response: z
     .object({
-      error: z.object({ code: z.string().optional() }).nullish(),
+      error: errorSchema.nullish(),
+      incomplete_details: z.object({ reason: z.string().nullish() }).nullish(),
       usage: z
         .object({
           input_tokens: z.number(),
@@ -95,6 +102,7 @@ const eventSchema = z.object({
 });
 export async function* chatGptChunks(
   response: Response,
+  accessToken: string,
 ): AsyncGenerator<LlmStreamChunk> {
   const reader = response.body?.getReader();
   if (!reader) throw new Error("ChatGPT returned no stream");
@@ -143,10 +151,17 @@ export async function* chatGptChunks(
           ["response.failed", "response.incomplete", "error"].includes(
             event.type,
           )
-        )
+        ) {
+          const error = event.response?.error ?? event.error ?? event;
+          const code =
+            error.code ??
+            event.response?.incomplete_details?.reason ??
+            event.type;
+          const reason = providerReason({ error }, accessToken);
           throw new Error(
-            `ChatGPT inference failed (${event.code ?? event.response?.error?.code ?? event.type})`,
+            `ChatGPT inference failed (${code})${reason ? `: ${reason}` : ""}`,
           );
+        }
         if (event.type === "response.completed") {
           completed = true;
           const usage = event.response?.usage;
@@ -211,14 +226,10 @@ export async function streamChatGptChat(
     }),
     signal: controller.signal,
   });
-  if (!response.ok) {
-    await response.body?.cancel();
-    throw new Error(
-      `ChatGPT request failed (${response.status}). Check your connection and plan limits.`,
-    );
-  }
+  if (!response.ok)
+    throw new Error(await failedResponseMessage(response, "ChatGPT", token));
   return {
     abort: () => controller.abort(),
-    [Symbol.asyncIterator]: () => chatGptChunks(response),
+    [Symbol.asyncIterator]: () => chatGptChunks(response, token),
   };
 }

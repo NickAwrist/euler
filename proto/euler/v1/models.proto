@@ -72,6 +72,9 @@ message Model {
   optional string digest = 18;
   repeated InputCapability input_capabilities = 19;
   optional ModelReasoning reasoning = 20;
+  // Tokens a chat can hold with this model as Euler runs it. For Ollama it
+  // follows the context window setting. Absent when unknown.
+  optional uint32 context_limit = 21;
 }
 
 message ProviderStates {

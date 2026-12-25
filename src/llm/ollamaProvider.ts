@@ -111,6 +111,14 @@ const CONTEXT_WINDOW_TOKENS: Record<OllamaContextWindow, number> = {
   high: 262_144,
 };
 
+/** Tokens a chat can hold: the window Ollama loads, capped by the model's own. */
+export function ollamaContextLimit(modelMaximum = Number.POSITIVE_INFINITY) {
+  return Math.min(
+    CONTEXT_WINDOW_TOKENS[getOllamaContextWindow()],
+    modelMaximum,
+  );
+}
+
 export async function streamOllamaChat(
   request: LlmChatRequest,
 ): Promise<LlmChatStream> {

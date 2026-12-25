@@ -19,10 +19,12 @@ import {
 import { useComposerSuggestions } from "../hooks/useComposerSuggestions";
 import { useListNavigation } from "../hooks/useListNavigation";
 import { useWorkspaceFileSuggestions } from "../hooks/useWorkspaceFileSuggestions";
+import type { ContextUsage } from "../lib/contextUsage";
 import { hasConfigurableThinking } from "../lib/thinkingLevel";
 import { localWorkspace } from "../lib/workspace";
 import { cx } from "../styles";
 import type { ModelOption, SessionWorkspace, Step } from "../types";
+import { ContextIndicator } from "./ContextIndicator";
 import { IconButton } from "./IconButton";
 import { ModelSelectBar } from "./ModelSelectBar";
 import { FilePicker } from "./RunArea/FilePicker";
@@ -55,6 +57,7 @@ export function RunInputDock({
   onModelChange,
   thinkingEffort,
   onThinkingEffortChange,
+  contextUsage,
   input,
   setInput,
   onSendMessage,
@@ -87,6 +90,7 @@ export function RunInputDock({
   onModelChange: (model: string) => void;
   thinkingEffort?: string | null;
   onThinkingEffortChange?: (effort: string) => void;
+  contextUsage: ContextUsage | null;
   input: string;
   setInput: (v: string) => void;
   onSendMessage: (e: React.FormEvent) => void;
@@ -508,6 +512,10 @@ export function RunInputDock({
                 />
               </>
             )}
+          {/* Always takes its space, so the indicator appears without a shift. */}
+          <div className="ml-auto flex h-7 w-9 shrink-0 justify-center">
+            {contextUsage && <ContextIndicator usage={contextUsage} />}
+          </div>
         </div>
       </form>
     </div>

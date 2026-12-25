@@ -1,0 +1,164 @@
+import type { Page } from "@playwright/test";
+import { Agent_Kind, Agent_Status } from "../../src/gen/euler/v1/agent_pb";
+import { PreferenceService } from "../../src/gen/euler/v1/preferences_pb";
+import {
+  OllamaContextWindow,
+  ProviderService,
+} from "../../src/gen/euler/v1/providers_pb";
+import { SessionService } from "../../src/gen/euler/v1/sessions_pb";
+import { Step_Kind, Step_Status } from "../../src/gen/euler/v1/steps_pb";
+import {
+  type MockApp,
+  T0,
+  at,
+  chatSession,
+  expect,
+  message,
+  ollamaModel,
+  openRouterModel,
+  sessionSummary,
+  test,
+} from "./support/test";
+
+const llmCall = (promptTokens: number) => ({
+  kind: Step_Kind.LLM_CALL,
+  status: Step_Status.DONE,
+  agentName: "general_agent",
+  startedAt: at(T0),
+  metrics: { promptTokens, outputTokens: 0 },
+});
+
+function setupChat(app: MockApp, promptTokens: number) {
+  app.models = [
+    ollamaModel("local", { contextLimit: 32_768 }),
+    openRouterModel("lab/large", { name: "Large", contextLimit: 1_000_000 }),
+    openRouterModel("lab/unknown", { name: "Unknown" }),
+  ];
+  app.sessions = [sessionSummary("chat")];
+  const history = [
+    message("user", "Hello"),
+    message("assistant", "Hi there", { steps: [llmCall(promptTokens)] }),
+  ];
+  app.chats.set("chat", chatSession("chat", { model: "local", history }));
+  app.runtimes.set("chat", {
+    history,
+    agents: [
+      {
+        id: "main",
+        sessionId: "chat",
+        kind: Agent_Kind.MAIN,
+        status: Agent_Status.RUNNING,
+      },
+    ],
+    activation: { id: "turn", agentId: "main", sessionId: "chat" },
+  });
+}
+
+const ring = (page: Page) => page.getByRole("button", { name: /^Context: / });
+
+test.describe("context indicator", { tag: "@desktop" }, () => {
+  test("appears during a turn without moving the composer and shows its numbers on hover and focus", async ({
+    page,
+    app,
+  }) => {
+    setupChat(app, 16_000);
+    await page.goto("/run/chat");
+    await expect(page.getByText("Hi there")).toBeVisible();
+    await expect(ring(page)).toHaveCount(0);
+
+    const layout = () =>
+      page
+        .locator("form")
+        .locator("textarea, button:not([aria-label^='Context: '])")
+        .evaluateAll((nodes) =>
+          nodes.map((node) => JSON.stringify(node.getBoundingClientRect())),
+        );
+    const before = await layout();
+    await app.events.waitForSubscribe();
+    app.events.push({
+      sessionId: "chat",
+      agentId: "main",
+      payload: {
+        case: "step",
+        value: { activationId: "turn", position: 0, step: llmCall(18_000) },
+      },
+    });
+    await expect(ring(page)).toHaveAccessibleName("Context: 18K of 33K tokens");
+    expect(await layout()).toEqual(before);
+
+    const numbers = page.getByText("18K of 33K tokens", { exact: true });
+    await expect(numbers).toHaveCount(0);
+    await ring(page).hover();
+    await expect(numbers).toBeVisible();
+    await page.mouse.move(0, 0);
+    await expect(numbers).toHaveCount(0);
+
+    await page.locator("#run-model").focus();
+    await page.keyboard.press("Tab");
+    await expect(ring(page)).toBeFocused();
+    await expect(numbers).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(numbers).toHaveCount(0);
+  });
+
+  test("follows the selected model", async ({ page, app }) => {
+    setupChat(app, 30_000);
+    app.on(SessionService.method.updateSession, () => ({}));
+    await page.goto("/run/chat");
+    await expect(ring(page)).toHaveAccessibleName("Context: 30K of 33K tokens");
+    const pick = async (name: string) => {
+      await page.locator("#run-model").click();
+      const picker = page.getByRole("dialog", { name: "Choose model" });
+      await picker.getByRole("tab", { name: "lab", exact: true }).click();
+      await picker.locator("[data-model-option]", { hasText: name }).click();
+      await expect(page.locator("#run-model")).toContainText(name);
+    };
+    await pick("Large");
+    await expect(ring(page)).toHaveCount(0);
+    await pick("Unknown");
+    await expect(ring(page)).toHaveCount(0);
+  });
+
+  test("follows the Ollama context window setting", async ({ page, app }) => {
+    setupChat(app, 30_000);
+    app.on(PreferenceService.method.getEnvironment, () => ({}));
+    app.on(ProviderService.method.getChatGptStatus, () => ({
+      status: { connected: false },
+    }));
+    app.on(ProviderService.method.getOllamaConfig, () => ({
+      config: { host: "", effectiveHost: "http://ollama.test" },
+      contextWindow: OllamaContextWindow.LOW,
+    }));
+    app.on(
+      ProviderService.method.setOllamaContextWindow,
+      ({ contextWindow }) => {
+        expect(contextWindow).toBe(OllamaContextWindow.HIGH);
+        app.models = [ollamaModel("local", { contextLimit: 262_144 })];
+        return { contextWindow };
+      },
+    );
+    await page.goto("/run/chat");
+    await expect(ring(page)).toBeVisible();
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page.getByRole("button", { name: "Ollama", exact: true }).click();
+    await page.getByLabel("Context window").selectOption("high");
+    await page.getByRole("button", { name: "Save settings" }).click();
+    await page.getByRole("button", { name: "Back to chat" }).click();
+    await expect(page.getByText("Hi there")).toBeVisible();
+    await expect(ring(page)).toHaveCount(0);
+  });
+});
+
+test(
+  "context numbers open with a tap and close with a tap elsewhere",
+  { tag: "@mobile" },
+  async ({ page, app }) => {
+    setupChat(app, 30_000);
+    await page.goto("/run/chat");
+    const numbers = page.getByText("30K of 33K tokens", { exact: true });
+    await ring(page).tap();
+    await expect(numbers).toBeVisible();
+    await page.getByText("Hi there").tap();
+    await expect(numbers).toHaveCount(0);
+  },
+);
