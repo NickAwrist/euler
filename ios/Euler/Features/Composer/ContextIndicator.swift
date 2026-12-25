@@ -2,7 +2,7 @@ import EulerAPI
 import SwiftUI
 
 /// A ring at the end of the message box's bottom row showing how full the chat's
-/// context is. It overlays the whole box, so its numbers can float above it. A view
+/// context is. It overlays the whole box, so its numbers can float over it. A view
 /// of its own, so the composer doesn't redraw as the chat grows.
 struct ContextIndicator: View {
     static let size = CGSize(width: 44, height: 42)
@@ -17,7 +17,7 @@ struct ContextIndicator: View {
     }
 }
 
-/// The ring, with its numbers above the message box while touched and shortly after. The
+/// The ring, with its numbers pointing at it while touched and shortly after. The
 /// system popover doesn't fit here: this close to the screen's edge its arrow runs
 /// into its corner.
 private struct ContextRing: View {
@@ -25,6 +25,11 @@ private struct ContextRing: View {
     @Environment(\.palette) private var palette
     @State private var shown = false
     @State private var pressing = false
+
+    /// From the message box's bottom trailing corner to the ring's center.
+    private static let centerInset = CGSize(
+        width: ContextIndicator.size.width / 2 + 2, height: ContextIndicator.size.height / 2
+    )
 
     var body: some View {
         Button {
@@ -48,10 +53,9 @@ private struct ContextRing: View {
         // Centers the ring under the send button.
         .padding(.trailing, 2)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-        .overlay(alignment: .topTrailing) {
-            // The guide goes on a container: on a view inside the condition it has no effect.
-            ZStack { if shown { numbers.transition(.opacity) } }
-                .alignmentGuide(.top) { $0[.bottom] + 5 }
+        // Behind the ring, so its shadow doesn't darken the ring.
+        .background(alignment: .bottomTrailing) {
+            if shown { numbers.padding(.bottom, Self.centerInset.height + 10).transition(.opacity) }
         }
         .animation(.easeOut(duration: 0.15), value: shown)
         .onChange(of: pressing) { if pressing { shown = true } }
@@ -63,6 +67,9 @@ private struct ContextRing: View {
         }
     }
 
+    /// The arrow is long enough that a finger holding the ring leaves the numbers in view.
+    private var bubble: Bubble { Bubble(arrow: CGSize(width: 12, height: 16), arrowInset: Self.centerInset.width) }
+
     private var numbers: some View {
         Text(usage.label)
             .font(.caption2)
@@ -71,14 +78,36 @@ private struct ContextRing: View {
             .foregroundStyle(palette.foreground)
             .padding(.horizontal, 7)
             .padding(.vertical, 4.5)
+            .padding(.bottom, bubble.arrow.height)
+            // Lighter than the message box, with a rim in the box's color, to stand out
+            // from it and the send button.
+            .background(palette.border, in: bubble)
+            .overlay(bubble.stroke(palette.muted.opacity(0.5)))
             .background(
-                palette.surface.shadow(.drop(color: .black.opacity(0.27), radius: 6, y: 3)),
-                in: .rect(cornerRadius: 6)
+                palette.surface.shadow(.drop(color: .black.opacity(0.8), radius: 7, y: 4)),
+                in: bubble.stroke(style: StrokeStyle(lineWidth: 5, lineJoin: .round))
             )
-            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(palette.border))
+            .fixedSize(horizontal: false, vertical: true)
             .allowsHitTesting(false)
             // The button's value already says this.
             .accessibilityHidden(true)
+    }
+}
+
+/// A rounded box with an arrow under it, pointing down at `arrowInset` from the trailing edge.
+private nonisolated struct Bubble: Shape {
+    let arrow: CGSize
+    let arrowInset: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        let box = CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height - arrow.height)
+        let x = rect.maxX - arrowInset
+        var tip = Path()
+        tip.move(to: CGPoint(x: x - arrow.width / 2, y: box.maxY))
+        tip.addLine(to: CGPoint(x: x, y: rect.maxY))
+        tip.addLine(to: CGPoint(x: x + arrow.width / 2, y: box.maxY))
+        tip.closeSubpath()
+        return Path(roundedRect: box, cornerRadius: 6).union(tip)
     }
 }
 
