@@ -104,7 +104,7 @@ struct ContextUsageTests {
 
     @Test func labelRoundsAsTheWebDoes() {
         #expect(ContextUsage(used: 18_000, limit: 32_768, nearLimit: false).label == "18K of 33K tokens")
-        // The default rounding would say 32K and 1.2M.
-        #expect(ContextUsage(used: 32_500, limit: 1_250_000, nearLimit: false).label == "33K of 1.3M tokens")
+        // The default rounding would say 32K. No decimals, whose mark follows the region.
+        #expect(ContextUsage(used: 32_500, limit: 1_000_000, nearLimit: false).label == "33K of 1M tokens")
     }
 }
