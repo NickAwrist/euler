@@ -15,7 +15,7 @@ export function useSettings(
   setOllamaHost: (host: string) => void,
   setOllamaContextWindow: (contextWindow: OllamaContextWindow) => void,
   fetchOllamaHealth: () => Promise<void>,
-  refreshOllamaModels: () => Promise<void>,
+  refreshOllamaModels: (cached?: boolean) => Promise<void>,
 ) {
   const [userSettings, setUserSettings] = useState<UserSettings>(() =>
     loadUserSettings(),
@@ -48,12 +48,20 @@ export function useSettings(
     async (settings: Partial<UserSettings>, ollama?: OllamaConfigPayload) => {
       await savePreferences(settings);
       if (ollama?.host !== undefined) await saveOllamaHost(ollama.host);
-      if (ollama?.contextWindow !== undefined)
+      if (ollama?.contextWindow !== undefined) {
         setOllamaContextWindow(
           await saveOllamaContextWindow(ollama.contextWindow),
         );
+        // The setting changes each Ollama model's context limit.
+        void refreshOllamaModels(true);
+      }
     },
-    [savePreferences, saveOllamaHost, setOllamaContextWindow],
+    [
+      savePreferences,
+      saveOllamaHost,
+      setOllamaContextWindow,
+      refreshOllamaModels,
+    ],
   );
 
   return {

@@ -13,6 +13,7 @@ import type {
   TraceModalSelection,
   TruncateConfirmState,
 } from "../types";
+import { useContextUsage } from "./run/useContextUsage";
 import { useOllamaConnection } from "./run/useOllamaConnection";
 import { useRunStreaming } from "./run/useRunStreaming";
 import { useSessionsAndNavigation } from "./run/useSessionsAndNavigation";
@@ -106,6 +107,12 @@ export function useRunApp() {
     startSession: sessions.startSession,
   });
 
+  const contextUsage = useContextUsage(
+    messages,
+    stream.streamingSteps,
+    selectedModelOption,
+  );
+
   const modalSteps = traceStepsForModal(
     stepsModalData,
     stream.streamingSteps,
@@ -177,6 +184,7 @@ export function useRunApp() {
     noProviderAvailable,
     modelSendReady: modelSendReady && sessions.sessionSendReady,
     thinkingEffort: sessions.thinkingEffort,
+    contextUsage,
     handleThinkingEffortChange: sessions.handleThinkingEffortChange,
     handleModelChange: sessions.handleModelChange,
     activeExpiresAt: sessions.activeExpiresAt,

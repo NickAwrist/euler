@@ -45,6 +45,7 @@ export type ChatGptModel = {
   display_name: string;
   visibility: string;
   reasoning: ModelReasoning | null;
+  contextWindow: number | null;
 };
 const modelCache = new KeyedTtlCache<readonly ChatGptModel[]>(
   MODELS_TTL_MS,
@@ -276,6 +277,9 @@ const catalogSchema = z.object({
       supported_reasoning_levels: z
         .array(z.object({ effort: z.string() }))
         .nullish(),
+      // Only the context indicator reads this, so a bad value must not hide
+      // the model.
+      context_window: z.number().int().positive().nullish().catch(null),
     }),
   ),
 });
@@ -304,6 +308,7 @@ export async function chatGptModels(
           ({
             default_reasoning_level,
             supported_reasoning_levels,
+            context_window,
             ...model
           }) => {
             // Catalog presets such as "ultra" are not Responses API effort values.
@@ -324,7 +329,11 @@ export async function chatGptModels(
                   ...(defaultEffort ? { defaultEffort } : {}),
                 }
               : null;
-            return { ...model, reasoning };
+            return {
+              ...model,
+              reasoning,
+              contextWindow: context_window ?? null,
+            };
           },
         );
     },

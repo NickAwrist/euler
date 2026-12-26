@@ -1,4 +1,4 @@
-import { type ListResponse, Ollama } from "ollama";
+import { type ListResponse, Ollama, type ShowResponse } from "ollama";
 import { getOllamaHost } from "../db/index";
 import { providerHostConfig } from "./providerHostConfig";
 import { KeyedTtlCache } from "./ttlCache";
@@ -8,6 +8,8 @@ const OLLAMA_MODELS_TTL_MS = 30_000;
 export type OllamaModelEntry = {
   model: ListResponse["models"][number];
   capabilities: string[];
+  /** The most context the model supports, when Ollama reports it. */
+  contextLength?: number;
 };
 
 let cached: { hostKey: string; client: Ollama } | null = null;
@@ -31,6 +33,16 @@ export function getOllamaClient(): Ollama {
   return cached.client;
 }
 
+/** `model_info` keys the length by architecture, such as "qwen3.context_length". */
+function modelContextLength(shown: ShowResponse): number | undefined {
+  // ollama-js types the parsed JSON object as a Map.
+  const info: Record<string, unknown> = { ...shown.model_info };
+  const length = info[`${info["general.architecture"]}.context_length`];
+  return typeof length === "number" && Number.isInteger(length) && length > 0
+    ? length
+    : undefined;
+}
+
 /** Lists Ollama models with capabilities using a short TTL cache and in-flight dedupe. */
 export async function listOllamaModels(options?: {
   cached?: boolean;
@@ -52,7 +64,11 @@ export async function listOllamaModels(options?: {
           Array.isArray(details.value.capabilities)
             ? details.value.capabilities
             : [];
-        return { model, capabilities };
+        const contextLength =
+          details?.status === "fulfilled"
+            ? modelContextLength(details.value)
+            : undefined;
+        return { model, capabilities, contextLength };
       });
     },
     {

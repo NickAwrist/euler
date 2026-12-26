@@ -8,6 +8,7 @@ import {
   saveChatGptCredential,
 } from "../../../src/db/chatgpt";
 import { DATA_ROOT } from "../../../src/db/constants";
+import { ModelProvider } from "../../../src/gen/euler/v1/models_pb";
 import {
   chatGptChunks,
   chatGptInput,
@@ -43,7 +44,8 @@ const credential = () => ({
 
 async function collect(response: Response) {
   const chunks: LlmStreamChunk[] = [];
-  for await (const chunk of chatGptChunks(response)) chunks.push(chunk);
+  for await (const chunk of chatGptChunks(response, "private-access"))
+    chunks.push(chunk);
   return chunks;
 }
 
@@ -287,6 +289,119 @@ test("Responses streams require completion, retain tool IDs and propagate midstr
   ).toEqual([
     { type: "function_call_output", call_id: "call-1", output: "output" },
   ]);
+});
+
+test.each([
+  [
+    { type: "error", code: "rate_limit_exceeded", message: "Slow down." },
+    "ChatGPT inference failed (rate_limit_exceeded): Slow down.",
+  ],
+  [
+    { type: "error", code: null, message: "Something broke." },
+    "ChatGPT inference failed (error): Something broke.",
+  ],
+  [
+    { type: "error", error: { code: "server_error", message: "Try later." } },
+    "ChatGPT inference failed (server_error): Try later.",
+  ],
+  [
+    {
+      type: "response.failed",
+      response: {
+        error: {
+          code: "context_length_exceeded",
+          message: "Your input exceeds the context window. private-access",
+        },
+      },
+    },
+    "ChatGPT inference failed (context_length_exceeded): Your input exceeds the context window. [redacted]",
+  ],
+  [
+    {
+      type: "response.incomplete",
+      response: { incomplete_details: { reason: "max_output_tokens" } },
+    },
+    "ChatGPT inference failed (max_output_tokens)",
+  ],
+  [
+    { type: "error", code: 500, message: "Broken.", error: "unexpected" },
+    "ChatGPT inference failed (error): Broken.",
+  ],
+])(
+  "a streamed ChatGPT failure carries its code and reason: %j",
+  async (event, message) => {
+    await expect(collect(sse([event]))).rejects.toThrow(new Error(message));
+  },
+);
+
+const OVERSIZED = JSON.stringify({ error: { message: "x".repeat(70_000) } });
+
+test.each([
+  [
+    "a reason",
+    JSON.stringify({ error: { message: "Your input exceeds the context." } }),
+    "Your input exceeds the context.",
+  ],
+  [
+    "credentials",
+    JSON.stringify({
+      error: { message: "Bad token private-access in Bearer abc.def" },
+    }),
+    "Bad token [redacted] in [redacted]",
+  ],
+  ["HTML", "<html>Bad gateway</html>", "ChatGPT request failed (400)"],
+  ["nothing", "", "ChatGPT request failed (400)"],
+  [
+    "a blank reason",
+    '{"error":{"message":" "}}',
+    "ChatGPT request failed (400)",
+  ],
+  ["an oversized body", OVERSIZED, "ChatGPT request failed (400)"],
+])("a rejected ChatGPT request returning %s", async (_case, body, message) => {
+  const owner = newUser().id;
+  saveChatGptCredential(owner, credential());
+  net.on(
+    (url) => url.pathname.endsWith("/responses"),
+    () => new Response(body, { status: 400 }),
+  );
+  await expect(
+    streamChatGptChat({
+      ownerUuid: owner,
+      model: "gpt-example",
+      messages: [{ role: "user", content: "Hello" }],
+      tools: [],
+    }),
+  ).rejects.toThrow(new Error(message));
+});
+
+test("ChatGPT reports the context window it lists and nothing for a missing or invalid one", async () => {
+  const user = newUser();
+  saveChatGptCredential(user.id, credential());
+  net.on(
+    (url) => url.pathname.endsWith("/models"),
+    () =>
+      Response.json({
+        models: [272_000, undefined, null, "large", 0].map(
+          (context_window, index) => ({
+            slug: `m${index}`,
+            display_name: `M${index}`,
+            visibility: "list",
+            context_window,
+          }),
+        ),
+      }),
+  );
+  const { models } = await user.api.models.listModels({});
+  const listed = models.filter((m) => m.provider === ModelProvider.CHATGPT);
+  expect(listed.map((m) => m.contextLimit)).toEqual([
+    272_000,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+  ]);
+  // The model pickers show contextLength.
+  expect(listed.every((m) => m.contextLength === undefined)).toBe(true);
 });
 
 test("ChatGPT catalog exposes each model's supported API efforts and default", async () => {

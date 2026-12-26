@@ -565,6 +565,7 @@ function ChatView({
                 onModelChange={app.handleModelChange}
                 thinkingEffort={app.thinkingEffort}
                 onThinkingEffortChange={app.handleThinkingEffortChange}
+                contextUsage={app.contextUsage}
                 input={app.input}
                 setInput={app.setInput}
                 onSendMessage={app.sendMessage}

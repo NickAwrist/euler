@@ -1,4 +1,5 @@
 import { getOpenRouterApiKey, getVercelGatewayApiKey } from "../db/index";
+import { failedResponseMessage, providerReason } from "./providerError";
 import { compactReasoningDetails } from "./reasoningDetails";
 import type {
   LlmChatRequest,
@@ -57,18 +58,6 @@ type OpenRouterChunk = {
   };
   error?: { message?: string; code?: number | string };
 };
-
-function errorMessage(body: unknown, status: number, label: string): string {
-  if (body && typeof body === "object") {
-    const error = (body as { error?: unknown }).error;
-    if (typeof error === "string" && error.trim()) return error.trim();
-    if (error && typeof error === "object") {
-      const message = (error as { message?: unknown }).message;
-      if (typeof message === "string" && message.trim()) return message.trim();
-    }
-  }
-  return `${label} request failed (${status})`;
-}
 
 function reasoningText(
   delta: NonNullable<OpenRouterChunk["choices"]>[number]["delta"],
@@ -171,6 +160,7 @@ function parseEventData(block: string): string | null {
 async function* openRouterChunks(
   response: Response,
   label: string,
+  apiKey: string,
 ): AsyncGenerator<LlmStreamChunk> {
   const reader = response.body?.getReader();
   if (!reader) throw new Error(`${label} returned no response body`);
@@ -208,7 +198,8 @@ async function* openRouterChunks(
     }
     if (payload.error) {
       throw new Error(
-        errorMessage(payload, Number(payload.error.code) || 502, label),
+        providerReason(payload, apiKey) ??
+          `${label} request failed (${Number(payload.error.code) || 502})`,
       );
     }
 
@@ -343,13 +334,15 @@ async function streamGatewayChat(
   });
 
   if (!response.ok) {
-    const body = await response.json().catch(() => null);
-    throw new Error(errorMessage(body, response.status, config.label));
+    throw new Error(
+      await failedResponseMessage(response, config.label, apiKey),
+    );
   }
 
   return {
     abort: () => controller.abort(),
-    [Symbol.asyncIterator]: () => openRouterChunks(response, config.label),
+    [Symbol.asyncIterator]: () =>
+      openRouterChunks(response, config.label, apiKey),
   };
 }
 

@@ -8,6 +8,9 @@ import QuartzCore
 @Observable
 final class LiveReply {
     private(set) var activation: Euler_V1_Activation?
+    /// Steps so far, without placeholders for positions still on their way. Kept
+    /// apart from `activation`, so a view that reads only these skips streamed text.
+    private(set) var steps: [Euler_V1_Step] = []
 
     @ObservationIgnored private var pending: Euler_V1_Activation?
     @ObservationIgnored private var hasPending = false
@@ -15,17 +18,13 @@ final class LiveReply {
     /// Replaces the display link in tests, which flush by hand.
     @ObservationIgnored var schedulesFrames = true
 
-    /// Steps so far, without placeholders for positions still on their way.
-    var steps: [Euler_V1_Step] {
-        activation?.steps.filter { $0.kind != .unspecified } ?? []
-    }
-
     func show(_ next: Euler_V1_Activation?, coalesce: Bool) {
         guard coalesce else {
             pending = nil
             hasPending = false
             frames?.stop()
             activation = next
+            steps = next?.steps.filter { $0.kind != .unspecified } ?? []
             return
         }
         pending = next

@@ -138,6 +138,40 @@ test("Ollama thinking models get levels for gpt-oss and a toggle otherwise", () 
   });
 });
 
+test("an Ollama model's context limit follows the setting up to the model's own maximum", async () => {
+  const { api } = newUser();
+  const info: Record<string, unknown> = {
+    "small:1b": {
+      "general.architecture": "gemma4",
+      "gemma4.context_length": 131_072,
+      "gemma4.rope.scaling.original_context_length": 4096,
+    },
+    "unknown:1b": {},
+  };
+  net.on(
+    (url) => url.hostname === "limits.ollama.test",
+    (req) =>
+      req.url.pathname.endsWith("/api/tags")
+        ? Response.json({
+            models: Object.keys(info).map((name) => ({ name, details: {} })),
+          })
+        : Response.json({
+            capabilities: ["completion"],
+            model_info: info[req.json<{ model: string }>().model],
+          }),
+  );
+  setOllamaHost("http://limits.ollama.test");
+  const limits = async (contextWindow: OllamaContextWindow) => {
+    await api.providers.setOllamaContextWindow({ contextWindow });
+    const { models } = await api.models.listModels({ cachedCatalog: true });
+    // The model pickers show contextLength.
+    expect(models.every((m) => m.contextLength === undefined)).toBe(true);
+    return models.map((m) => m.contextLimit);
+  };
+  expect(await limits(OllamaContextWindow.LOW)).toEqual([32_768, 32_768]);
+  expect(await limits(OllamaContextWindow.HIGH)).toEqual([131_072, 262_144]);
+});
+
 test("listOllamaModels coalesces calls, reuses TTL cache, surfaces disconnects, and isolates hosts", async () => {
   const user = newUser();
   let tagCalls = 0;

@@ -19,10 +19,12 @@ import {
 import { useComposerSuggestions } from "../hooks/useComposerSuggestions";
 import { useListNavigation } from "../hooks/useListNavigation";
 import { useWorkspaceFileSuggestions } from "../hooks/useWorkspaceFileSuggestions";
+import type { ContextUsage } from "../lib/contextUsage";
 import { hasConfigurableThinking } from "../lib/thinkingLevel";
 import { localWorkspace } from "../lib/workspace";
 import { cx } from "../styles";
 import type { ModelOption, SessionWorkspace, Step } from "../types";
+import { ContextIndicator } from "./ContextIndicator";
 import { IconButton } from "./IconButton";
 import { ModelSelectBar } from "./ModelSelectBar";
 import { FilePicker } from "./RunArea/FilePicker";
@@ -55,6 +57,7 @@ export function RunInputDock({
   onModelChange,
   thinkingEffort,
   onThinkingEffortChange,
+  contextUsage,
   input,
   setInput,
   onSendMessage,
@@ -87,6 +90,7 @@ export function RunInputDock({
   onModelChange: (model: string) => void;
   thinkingEffort?: string | null;
   onThinkingEffortChange?: (effort: string) => void;
+  contextUsage: ContextUsage | null;
   input: string;
   setInput: (v: string) => void;
   onSendMessage: (e: React.FormEvent) => void;
@@ -481,8 +485,9 @@ export function RunInputDock({
             />
           )}
         </div>
+        {/* The right padding holds the context indicator, so it appears without a shift. */}
         <div
-          className="flex min-w-0 items-center gap-1 border-t border-border-subtle pt-1"
+          className="relative flex min-w-0 items-center gap-1 border-t border-border-subtle pr-10 pt-1"
           aria-label="Chat settings"
         >
           <ModelSelectBar
@@ -508,6 +513,7 @@ export function RunInputDock({
                 />
               </>
             )}
+          {contextUsage && <ContextIndicator usage={contextUsage} />}
         </div>
       </form>
     </div>

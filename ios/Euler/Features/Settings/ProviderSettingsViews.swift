@@ -69,7 +69,8 @@ struct OllamaSettingsView: View {
                     let ok = await session.notices.attempt {
                         contextWindow = try await session.backend.providers.setOllamaContextWindow(request: request, headers: [:]).value().contextWindow
                     }
-                    if !ok { contextWindow = saved }
+                    // The setting changes each Ollama model's context limit.
+                    if ok { await session.models.load() } else { contextWindow = saved }
                 }
             }
         )
