@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * Executable architecture and repository checks run by `bun run lint`.
+ * Executable architecture and repository checks run by `bun run arch:check`.
  * Replaces unstructured prose rules with automated verification.
  */
 import { execFileSync } from "node:child_process";
@@ -166,7 +166,7 @@ function stripComments(source: string): string {
     .replace(/(^|[^:\\])\/\/[^\n]*/g, (_m, prefix: string) => prefix);
 }
 
-/** Browser specs must live under tests/browser/, import ./support/test, and avoid raw Playwright footguns. */
+/** Browser specs must live under tests/browser/, import support/test, and avoid raw Playwright footguns. */
 export function checkBrowserTestConventions(repoRoot: string): string[] {
   const issues: string[] = [];
   const allTestFiles = walkFiles(
@@ -175,7 +175,8 @@ export function checkBrowserTestConventions(repoRoot: string): string[] {
     repoRoot,
   );
 
-  const supportImportPattern = /from\s+["']\.\/support\/test["']/;
+  const supportModule = join(repoRoot, "tests/browser/support/test");
+  const relativeImportPattern = /from\s+["'](\.[^"']+)["']/g;
   const directPlaywrightRuntimeImport =
     /import\s+(?!type\b)[^;\n]*from\s+["']@playwright\/test["']/;
   const rawRoutePattern = /\bpage\.route\s*\(/;
@@ -194,14 +195,18 @@ export function checkBrowserTestConventions(repoRoot: string): string[] {
         const content = stripComments(
           readFileSync(join(repoRoot, rel), "utf8"),
         );
-        if (!supportImportPattern.test(content)) {
+        const specDir = dirname(join(repoRoot, rel));
+        const importsSupport = [
+          ...content.matchAll(relativeImportPattern),
+        ].some((match) => resolve(specDir, match[1]!) === supportModule);
+        if (!importsSupport) {
           issues.push(
-            `${rel}: browser specs must import { test, expect } from "./support/test".`,
+            `${rel}: browser specs must import { test, expect } from tests/browser/support/test.`,
           );
         }
         if (directPlaywrightRuntimeImport.test(content)) {
           issues.push(
-            `${rel}: imports runtime values from "@playwright/test"; use "./support/test".`,
+            `${rel}: imports runtime values from "@playwright/test"; use tests/browser/support/test.`,
           );
         }
         if (rawRoutePattern.test(content)) {
@@ -232,6 +237,47 @@ export function checkBrowserTestConventions(repoRoot: string): string[] {
     }
   }
   return issues;
+}
+
+/** Test files must use the suffixes and regression directories that the other test checks cover. */
+export function checkTestFilePlacement(repoRoot: string): string[] {
+  const issues: string[] = [];
+  const files = walkFiles(join(repoRoot, "tests"), () => true, repoRoot);
+  for (const rel of files) {
+    if (/(?:[._]spec|_test)\.tsx?$/.test(rel)) {
+      issues.push(
+        `${rel}: test files must end in .test.ts or .test.tsx, or .pw.ts for browser specs.`,
+      );
+    }
+    if (
+      rel.includes("/regression/") &&
+      !/^tests\/(?:unit|api|linux|browser)\/regression\//.test(rel)
+    ) {
+      issues.push(
+        `${rel}: regression tests must live under tests/<category>/regression/, where the category is unit, api, linux, or browser.`,
+      );
+    }
+  }
+  return issues;
+}
+
+/** Regression tests must open with a comment recording the incident they lock down. */
+export function checkRegressionTestComments(repoRoot: string): string[] {
+  const files = walkFiles(
+    join(repoRoot, "tests"),
+    (rel) => /^tests\/[^/]+\/regression\/.+\.(?:test\.tsx?|pw\.ts)$/.test(rel),
+    repoRoot,
+  );
+  const leadingComments = /^(?:\s*(?:\/\/[^\n]*|\/\*[\s\S]*?\*\/))*/;
+  return files
+    .filter((rel) => {
+      const content = readFileSync(join(repoRoot, rel), "utf8");
+      return !/\p{L}/u.test(content.match(leadingComments)?.[0] ?? "");
+    })
+    .map(
+      (rel) =>
+        `${rel}: regression tests must start with a comment explaining what broke, why, and what invariant the test protects.`,
+    );
 }
 
 const ASYNC_EXPECT_MATCHER =
@@ -487,6 +533,83 @@ export function checkMarkdownLinks(repoRoot: string): string[] {
   return issues;
 }
 
+const CHECK_COMMAND = "bun --no-env-file scripts/check.ts";
+const REQUIRED_GATE_STEPS = [
+  "proto:check",
+  "arch:check",
+  "lint",
+  "typecheck",
+  "test",
+  "build",
+] as const;
+const MUTATING_GATE_STEPS = new Set(["format", "proto:generate"]);
+const WRITE_FLAG = /--(?:write|fix)\b/;
+const STEPS_OUTSIDE_CHECK = new Set([
+  "perf:check",
+  "test:browser",
+  "test:linux",
+]);
+
+/** `bun run check` must stay read-only, isolated from .env, and cover every required portable step. */
+export function checkGateConformance(repoRoot: string): string[] {
+  const { scripts = {} } = JSON.parse(
+    readFileSync(join(repoRoot, "package.json"), "utf8"),
+  ) as { scripts?: Record<string, string> };
+  const issues: string[] = [];
+  if (scripts.check !== CHECK_COMMAND) {
+    issues.push(`package.json: "check" must be "${CHECK_COMMAND}".`);
+  }
+  for (const name of ["check", "lint"]) {
+    if (WRITE_FLAG.test(scripts[name] ?? "")) {
+      issues.push(
+        `package.json: "${name}" must be read-only; put fixes in "format".`,
+      );
+    }
+  }
+
+  const gate = stripComments(
+    readFileSync(join(repoRoot, "scripts/check.ts"), "utf8"),
+  );
+  const stepList = gate.match(/\bSTEPS\s*=\s*\[([^\]]*)\]/)?.[1] ?? "";
+  const steps = [...stepList.matchAll(/["']([^"']+)["']/g)].map(
+    (match) => match[1]!,
+  );
+  if (steps.length === 0) {
+    issues.push("scripts/check.ts: no steps found in the STEPS array.");
+  } else {
+    const stepSet = new Set(steps);
+    for (const required of REQUIRED_GATE_STEPS) {
+      if (!stepSet.has(required)) {
+        issues.push(
+          `scripts/check.ts: missing required portable gate step "${required}".`,
+        );
+      }
+    }
+  }
+  for (const step of steps) {
+    const command = scripts[step]?.trim();
+    if (!command) {
+      issues.push(
+        `scripts/check.ts: step "${step}" is not defined in package.json.`,
+      );
+    }
+    if (
+      MUTATING_GATE_STEPS.has(step) ||
+      (command && WRITE_FLAG.test(command))
+    ) {
+      issues.push(
+        `scripts/check.ts: step "${step}" must stay read-only and not mutate tracked files.`,
+      );
+    }
+    if (STEPS_OUTSIDE_CHECK.has(step)) {
+      issues.push(
+        `scripts/check.ts: "${step}" must stay out of the portable gate and run as its own command.`,
+      );
+    }
+  }
+  return issues;
+}
+
 export function runConventionChecks(
   repoRoot = DEFAULT_ROOT,
   options: { includePlaywright?: boolean; includeIosIcons?: boolean } = {},
@@ -498,11 +621,14 @@ export function runConventionChecks(
     ...checkUiTypesReexports(repoRoot),
     ...checkGenericUiPrimitives(repoRoot),
     ...checkBrowserTestConventions(repoRoot),
+    ...checkTestFilePlacement(repoRoot),
+    ...checkRegressionTestComments(repoRoot),
     ...checkTestDeterminism(repoRoot),
     ...(includePlaywright ? checkPlaywrightProjectCoverage(repoRoot) : []),
     ...(includeIosIcons ? checkIosIcons(repoRoot) : []),
     ...checkProtoServicesRegistered(repoRoot),
     ...checkMarkdownLinks(repoRoot),
+    ...checkGateConformance(repoRoot),
   ];
 }
 

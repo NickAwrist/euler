@@ -1,0 +1,24 @@
+name: Nightly
+
+on:
+  schedule:
+    - cron: "23 10 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  nightly:
+    uses: NickAwrist/.github/.github/workflows/ts-nightly.yml@main
+    with:
+      run-soak: true
+      run-perf: true
+      perf-build-command: bun run build
+      perf-command: bun run perf:check
+      perf-artifact-path: /tmp/euler-performance-check

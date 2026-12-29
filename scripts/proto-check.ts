@@ -1,8 +1,8 @@
 #!/usr/bin/env bun
 /**
- * The contract gate run by `bun run lint`: the protos lint clean, stay
- * compatible with origin/main, and the committed TypeScript and Swift match a
- * fresh `buf generate`.
+ * The contract gate run by `bun run proto:check`: the protos lint clean,
+ * stay compatible with origin/main, and the committed TypeScript and Swift
+ * match a fresh `buf generate`.
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
@@ -37,11 +37,19 @@ function hasProtosAt(ref: string): boolean {
   }
 }
 
+const baseHasProtos = hasProtosAt(BASE_REF);
+if (!baseHasProtos && process.env.CI === "true") {
+  console.error(
+    `[proto] ${BASE_REF} is missing or has no protos, so the breaking check cannot run. Check out with fetch-depth: 0.`,
+  );
+  process.exit(1);
+}
+
 const workspace = mkdtempSync(join(tmpdir(), "euler-proto-check-"));
 try {
   buf(["lint"]);
 
-  if (hasProtosAt(BASE_REF)) {
+  if (baseHasProtos) {
     const base = join(workspace, "base");
     mkdirSync(base);
     const archive = execFileSync(
@@ -74,7 +82,7 @@ try {
   });
   if (stale.length > 0) {
     console.error(
-      `[proto] Generated code is stale in ${stale.join(", ")}. Run bun run proto.`,
+      `[proto] Generated code is stale in ${stale.join(", ")}. Run bun run proto:generate.`,
     );
     process.exit(1);
   }

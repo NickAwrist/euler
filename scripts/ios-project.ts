@@ -9,7 +9,7 @@
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 
-const missing = ["EULER_IOS_TEAM_ID", "EULER_IOS_BUNDLE_PREFIX"].filter(
+const missing = ["IOS_TEAM_ID", "IOS_BUNDLE_PREFIX"].filter(
   (name) => !process.env[name]?.trim(),
 );
 if (missing.length > 0) {

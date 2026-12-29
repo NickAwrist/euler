@@ -35,9 +35,12 @@
     {
       "include": [
         "tests/unit/**/*.ts",
+        "tests/unit/**/*.tsx",
         "tests/api/**/*.ts",
+        "tests/api/**/*.tsx",
         "tests/linux/**/*.ts",
-        "tests/browser/*.pw.ts"
+        "tests/linux/**/*.tsx",
+        "tests/browser/**/*.pw.ts"
       ],
       "linter": {
         "rules": {
