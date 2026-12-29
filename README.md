@@ -70,7 +70,7 @@ The app needs iOS 26 or later and a phone that can reach your server. It isn't
 on the App Store, so you build it on a Mac with Xcode,
 [XcodeGen](https://github.com/yonaskolb/XcodeGen), and an Apple developer team.
 
-Set `EULER_IOS_TEAM_ID` and `EULER_IOS_BUNDLE_PREFIX` in `.env`, then generate
+Set `IOS_TEAM_ID` and `IOS_BUNDLE_PREFIX` in `.env`, then generate
 the project and open it in Xcode:
 
 ```bash

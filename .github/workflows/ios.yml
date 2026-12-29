@@ -1,0 +1,44 @@
+name: iOS
+
+on:
+  pull_request:
+    paths:
+      - 'ios/**'
+      - 'proto/**'
+      - 'buf.yaml'
+      - 'buf.gen.yaml'
+      - 'buf.lock'
+      - '.github/workflows/ios.yml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'ios/**'
+      - 'proto/**'
+      - 'buf.yaml'
+      - 'buf.gen.yaml'
+      - 'buf.lock'
+      - '.github/workflows/ios.yml'
+  workflow_dispatch:
+    inputs:
+      build-dev:
+        description: Also build Euler - Dev (EulerDev) reusing DerivedData
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  ios:
+    uses: NickAwrist/.github/.github/workflows/ios-ci.yml@main
+    with:
+      project: Euler.xcodeproj
+      scheme: Euler
+      destination: 'platform=iOS Simulator,name=iPhone 17 Pro'
+      test-args: '-only-testing:EulerTests'
+      extra-build-scheme: ${{ inputs.build-dev && 'EulerDev' || '' }}
