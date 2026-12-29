@@ -94,11 +94,25 @@ the internet. The server only accepts local connections by default, but
 ## Development
 
 ```bash
-bun run lint          # Lint and repo checks
-bun run test          # Unit and API tests
-bun run test:linux    # Sandbox and workspace tests, Linux only
-bun run test:browser  # Browser tests
+bun run check           # Everything a pull request must pass except the Linux and browser tests
+bun run format          # Fix formatting, import order, and safe lint issues
+bun run proto:generate  # Regenerate TypeScript and Swift after editing proto/
+bun run test            # Unit and API tests
+bun run test:linux      # Sandbox and workspace tests, Linux only
+bun run test:browser    # Browser tests
 ```
+
+`bun run check` never changes tracked files. It runs the proto and repo
+convention checks, lint, type check, unit and API tests, and the UI build, and
+reports every failure in one pass.
+
+CI runs `check`, the Linux tests, and the browser tests on pull requests and on
+`main`. A nightly workflow repeats the unit and API tests to catch flakes and
+checks the performance budget (`bun run perf:check`).
+
+Put the test for a bug fix in `tests/<category>/regression/`, where the category
+is `unit`, `api`, `linux`, or `browser`. Start the file with a comment that says
+what broke, why, and what the test protects.
 
 ## License
 

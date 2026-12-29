@@ -37,7 +37,7 @@
         "tests/unit/**/*.ts",
         "tests/api/**/*.ts",
         "tests/linux/**/*.ts",
-        "tests/browser/*.pw.ts"
+        "tests/browser/**/*.pw.ts"
       ],
       "linter": {
         "rules": {

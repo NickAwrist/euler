@@ -7,6 +7,7 @@ import {
   checkGenericUiPrimitives,
   checkMarkdownLinks,
   checkProtoServicesRegistered,
+  checkRegressionTestComments,
   checkSafeStorageBoundary,
   checkTestDeterminism,
   checkUiRpcBoundary,
@@ -96,6 +97,7 @@ describe("repository convention checks", () => {
         `  await page.goto("/");`,
         "});",
       ].join("\n"),
+      "tests/browser/regression/good.pw.ts": `import { expect, test } from "../support/test";\n`,
     });
     const issues = checkBrowserTestConventions(root);
     expect(issues.some((i) => i.includes("support/test"))).toBe(true);
@@ -108,6 +110,24 @@ describe("repository convention checks", () => {
     );
     expect(issues.some((i) => i.includes("tests/api/stray.pw.ts"))).toBe(true);
     expect(issues.some((i) => i.includes("good.pw.ts"))).toBe(false);
+  });
+
+  test("flags regression tests that do not start with an incident comment", () => {
+    const root = createTempRepo({
+      "tests/unit/regression/line.test.ts": `// Late results overwrote a cancelled run.\ntest("x", () => {});\n`,
+      "tests/browser/regression/block.pw.ts": `/**\n * The sidebar lost its scroll position.\n */\ntest("x", () => {});\n`,
+      "tests/api/regression/missing.test.ts": `import { test } from "bun:test";\n// Too late.\n`,
+      "tests/linux/regression/empty.test.ts": `//\ntest("x", () => {});\n`,
+      "tests/unit/ordinary.test.ts": `test("x", () => {});\n`,
+    });
+    const issues = checkRegressionTestComments(root);
+    expect(issues).toHaveLength(2);
+    expect(
+      issues.some((i) => i.includes("tests/api/regression/missing.test.ts")),
+    ).toBe(true);
+    expect(
+      issues.some((i) => i.includes("tests/linux/regression/empty.test.ts")),
+    ).toBe(true);
   });
 
   test("flags non-deterministic patterns, global fetch/module mocks, and unawaited expects", () => {

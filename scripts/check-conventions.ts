@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * Executable architecture and repository checks run by `bun run lint`.
+ * Executable architecture and repository checks run by `bun run arch:check`.
  * Replaces unstructured prose rules with automated verification.
  */
 import { execFileSync } from "node:child_process";
@@ -166,7 +166,7 @@ function stripComments(source: string): string {
     .replace(/(^|[^:\\])\/\/[^\n]*/g, (_m, prefix: string) => prefix);
 }
 
-/** Browser specs must live under tests/browser/, import ./support/test, and avoid raw Playwright footguns. */
+/** Browser specs must live under tests/browser/, import support/test, and avoid raw Playwright footguns. */
 export function checkBrowserTestConventions(repoRoot: string): string[] {
   const issues: string[] = [];
   const allTestFiles = walkFiles(
@@ -175,7 +175,8 @@ export function checkBrowserTestConventions(repoRoot: string): string[] {
     repoRoot,
   );
 
-  const supportImportPattern = /from\s+["']\.\/support\/test["']/;
+  const supportImportPattern =
+    /from\s+["'](?:\.|\.\.(?:\/\.\.)*)\/support\/test["']/;
   const directPlaywrightRuntimeImport =
     /import\s+(?!type\b)[^;\n]*from\s+["']@playwright\/test["']/;
   const rawRoutePattern = /\bpage\.route\s*\(/;
@@ -196,12 +197,12 @@ export function checkBrowserTestConventions(repoRoot: string): string[] {
         );
         if (!supportImportPattern.test(content)) {
           issues.push(
-            `${rel}: browser specs must import { test, expect } from "./support/test".`,
+            `${rel}: browser specs must import { test, expect } from tests/browser/support/test.`,
           );
         }
         if (directPlaywrightRuntimeImport.test(content)) {
           issues.push(
-            `${rel}: imports runtime values from "@playwright/test"; use "./support/test".`,
+            `${rel}: imports runtime values from "@playwright/test"; use tests/browser/support/test.`,
           );
         }
         if (rawRoutePattern.test(content)) {
@@ -232,6 +233,24 @@ export function checkBrowserTestConventions(repoRoot: string): string[] {
     }
   }
   return issues;
+}
+
+/** Regression tests must open with a comment recording the incident they lock down. */
+export function checkRegressionTestComments(repoRoot: string): string[] {
+  const files = walkFiles(
+    join(repoRoot, "tests"),
+    (rel) => /^tests\/[^/]+\/regression\/.+\.(?:test\.tsx?|pw\.ts)$/.test(rel),
+    repoRoot,
+  );
+  const leadingComment = /^\s*(?:\/\/[ \t]*\S|\/\*[\s*]*[^\s*/])/;
+  return files
+    .filter(
+      (rel) => !leadingComment.test(readFileSync(join(repoRoot, rel), "utf8")),
+    )
+    .map(
+      (rel) =>
+        `${rel}: regression tests must start with a comment explaining what broke, why, and what invariant the test protects.`,
+    );
 }
 
 const ASYNC_EXPECT_MATCHER =
@@ -498,6 +517,7 @@ export function runConventionChecks(
     ...checkUiTypesReexports(repoRoot),
     ...checkGenericUiPrimitives(repoRoot),
     ...checkBrowserTestConventions(repoRoot),
+    ...checkRegressionTestComments(repoRoot),
     ...checkTestDeterminism(repoRoot),
     ...(includePlaywright ? checkPlaywrightProjectCoverage(repoRoot) : []),
     ...(includeIosIcons ? checkIosIcons(repoRoot) : []),
