@@ -244,39 +244,54 @@ describe("repository convention checks", () => {
     expect(issues).toEqual(['README.md: broken local link "docs/nope.md".']);
   });
 
-  test("accepts a read-only gate whose steps are all defined", () => {
+  test("accepts a read-only gate whose required steps are all defined", () => {
     const root = createTempRepo({
       "package.json": JSON.stringify({
         scripts: {
           check: "bun --no-env-file scripts/check.ts",
+          "proto:check": "bun scripts/proto-check.ts",
+          "arch:check": "bun scripts/check-conventions.ts",
           lint: "biome check .",
+          typecheck: "tsc --noEmit",
           format: "biome check --write .",
           test: "bun test",
+          build: "vite build",
         },
       }),
-      "scripts/check.ts": `const STEPS = [\n  "lint",\n  // "build",\n  "test",\n] as const;\n`,
+      "scripts/check.ts": `const STEPS = [\n  "proto:check",\n  "arch:check",\n  "lint",\n  "typecheck",\n  // "deadcode",\n  "test",\n  "build",\n] as const;\n`,
     });
     expect(checkGateConformance(root)).toEqual([]);
   });
 
-  test("flags a gate that loads .env, writes files, or runs undefined or non-portable steps", () => {
+  test("flags a gate that loads .env, drops required steps, mutates files, or runs non-portable steps", () => {
     const root = createTempRepo({
       "package.json": JSON.stringify({
         scripts: {
           check: "bun scripts/check.ts --write",
-          lint: "biome check --write .",
+          "proto:check": "bun scripts/proto-check.ts",
+          "arch:check": "bun scripts/check-conventions.ts",
+          lint: "biome check --fix .",
+          format: "biome check --write .",
+          "proto:generate": "buf generate",
+          build: "vite build",
+          custom: "biome check --fix .",
           "perf:check": "node perf.mjs",
           "test:browser": "playwright test",
           "test:linux": "bun test tests/linux",
         },
       }),
-      "scripts/check.ts": `const STEPS = ["lint", "typecheck", "perf:check", "test:browser", "test:linux"] as const;\n`,
+      "scripts/check.ts": `const STEPS = ["proto:check", "arch:check", "lint", "typecheck", "build", "format", "proto:generate", "custom", "perf:check", "test:browser", "test:linux"] as const;\n`,
     });
     expect(checkGateConformance(root)).toEqual([
       'package.json: "check" must be "bun --no-env-file scripts/check.ts".',
       'package.json: "check" must be read-only; put fixes in "format".',
       'package.json: "lint" must be read-only; put fixes in "format".',
+      'scripts/check.ts: missing required portable gate step "test".',
+      'scripts/check.ts: step "lint" must stay read-only and not mutate tracked files.',
       'scripts/check.ts: step "typecheck" is not defined in package.json.',
+      'scripts/check.ts: step "format" must stay read-only and not mutate tracked files.',
+      'scripts/check.ts: step "proto:generate" must stay read-only and not mutate tracked files.',
+      'scripts/check.ts: step "custom" must stay read-only and not mutate tracked files.',
       'scripts/check.ts: "perf:check" must stay out of the portable gate and run as its own command.',
       'scripts/check.ts: "test:browser" must stay out of the portable gate and run as its own command.',
       'scripts/check.ts: "test:linux" must stay out of the portable gate and run as its own command.',

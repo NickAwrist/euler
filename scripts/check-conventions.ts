@@ -534,13 +534,23 @@ export function checkMarkdownLinks(repoRoot: string): string[] {
 }
 
 const CHECK_COMMAND = "bun --no-env-file scripts/check.ts";
+const REQUIRED_GATE_STEPS = [
+  "proto:check",
+  "arch:check",
+  "lint",
+  "typecheck",
+  "test",
+  "build",
+] as const;
+const MUTATING_GATE_STEPS = new Set(["format", "proto:generate"]);
+const WRITE_FLAG = /(?:^|\s)--(?:write|fix)\b/;
 const STEPS_OUTSIDE_CHECK = new Set([
   "perf:check",
   "test:browser",
   "test:linux",
 ]);
 
-/** `bun run check` must stay read-only, isolated from .env, and limited to portable steps that exist. */
+/** `bun run check` must stay read-only, isolated from .env, and cover every required portable step. */
 export function checkGateConformance(repoRoot: string): string[] {
   const { scripts = {} } = JSON.parse(
     readFileSync(join(repoRoot, "package.json"), "utf8"),
@@ -550,7 +560,7 @@ export function checkGateConformance(repoRoot: string): string[] {
     issues.push(`package.json: "check" must be "${CHECK_COMMAND}".`);
   }
   for (const name of ["check", "lint"]) {
-    if (/--(?:write|fix)\b/.test(scripts[name] ?? "")) {
+    if (WRITE_FLAG.test(scripts[name] ?? "")) {
       issues.push(
         `package.json: "${name}" must be read-only; put fixes in "format".`,
       );
@@ -566,11 +576,29 @@ export function checkGateConformance(repoRoot: string): string[] {
   );
   if (steps.length === 0) {
     issues.push("scripts/check.ts: no steps found in the STEPS array.");
+  } else {
+    const stepSet = new Set(steps);
+    for (const required of REQUIRED_GATE_STEPS) {
+      if (!stepSet.has(required)) {
+        issues.push(
+          `scripts/check.ts: missing required portable gate step "${required}".`,
+        );
+      }
+    }
   }
   for (const step of steps) {
-    if (!scripts[step]) {
+    const command = scripts[step]?.trim();
+    if (!command) {
       issues.push(
         `scripts/check.ts: step "${step}" is not defined in package.json.`,
+      );
+    }
+    if (
+      MUTATING_GATE_STEPS.has(step) ||
+      (command && WRITE_FLAG.test(command))
+    ) {
+      issues.push(
+        `scripts/check.ts: step "${step}" must stay read-only and not mutate tracked files.`,
       );
     }
     if (STEPS_OUTSIDE_CHECK.has(step)) {
