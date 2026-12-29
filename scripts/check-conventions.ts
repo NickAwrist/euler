@@ -543,7 +543,7 @@ const REQUIRED_GATE_STEPS = [
   "build",
 ] as const;
 const MUTATING_GATE_STEPS = new Set(["format", "proto:generate"]);
-const WRITE_FLAG = /(?:^|\s)--(?:write|fix)\b/;
+const WRITE_FLAG = /--(?:write|fix)\b/;
 const STEPS_OUTSIDE_CHECK = new Set([
   "perf:check",
   "test:browser",

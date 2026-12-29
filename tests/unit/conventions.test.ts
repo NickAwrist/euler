@@ -244,6 +244,10 @@ describe("repository convention checks", () => {
     expect(issues).toEqual(['README.md: broken local link "docs/nope.md".']);
   });
 
+  test("accepts the real repository gate", () => {
+    expect(checkGateConformance(join(import.meta.dir, "../.."))).toEqual([]);
+  });
+
   test("accepts a read-only gate whose required steps are all defined", () => {
     const root = createTempRepo({
       "package.json": JSON.stringify({
@@ -270,7 +274,7 @@ describe("repository convention checks", () => {
           check: "bun scripts/check.ts --write",
           "proto:check": "bun scripts/proto-check.ts",
           "arch:check": "bun scripts/check-conventions.ts",
-          lint: "biome check --fix .",
+          lint: 'biome check "--write" .',
           format: "biome check --write .",
           "proto:generate": "buf generate",
           build: "vite build",
