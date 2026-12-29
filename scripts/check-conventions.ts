@@ -175,8 +175,8 @@ export function checkBrowserTestConventions(repoRoot: string): string[] {
     repoRoot,
   );
 
-  const supportImportPattern =
-    /from\s+["'](?:\.|\.\.(?:\/\.\.)*)\/support\/test["']/;
+  const supportModule = join(repoRoot, "tests/browser/support/test");
+  const relativeImportPattern = /from\s+["'](\.[^"']+)["']/g;
   const directPlaywrightRuntimeImport =
     /import\s+(?!type\b)[^;\n]*from\s+["']@playwright\/test["']/;
   const rawRoutePattern = /\bpage\.route\s*\(/;
@@ -195,7 +195,11 @@ export function checkBrowserTestConventions(repoRoot: string): string[] {
         const content = stripComments(
           readFileSync(join(repoRoot, rel), "utf8"),
         );
-        if (!supportImportPattern.test(content)) {
+        const specDir = dirname(join(repoRoot, rel));
+        const importsSupport = [
+          ...content.matchAll(relativeImportPattern),
+        ].some((match) => resolve(specDir, match[1]!) === supportModule);
+        if (!importsSupport) {
           issues.push(
             `${rel}: browser specs must import { test, expect } from tests/browser/support/test.`,
           );
@@ -235,6 +239,28 @@ export function checkBrowserTestConventions(repoRoot: string): string[] {
   return issues;
 }
 
+/** Test files must use the suffixes and regression directories that the other test checks cover. */
+export function checkTestFilePlacement(repoRoot: string): string[] {
+  const issues: string[] = [];
+  const files = walkFiles(join(repoRoot, "tests"), () => true, repoRoot);
+  for (const rel of files) {
+    if (/(?:[._]spec|_test)\.tsx?$/.test(rel)) {
+      issues.push(
+        `${rel}: test files must end in .test.ts or .test.tsx, or .pw.ts for browser specs.`,
+      );
+    }
+    if (
+      rel.includes("/regression/") &&
+      !/^tests\/(?:unit|api|linux|browser)\/regression\//.test(rel)
+    ) {
+      issues.push(
+        `${rel}: regression tests must live under tests/<category>/regression/, where the category is unit, api, linux, or browser.`,
+      );
+    }
+  }
+  return issues;
+}
+
 /** Regression tests must open with a comment recording the incident they lock down. */
 export function checkRegressionTestComments(repoRoot: string): string[] {
   const files = walkFiles(
@@ -242,11 +268,12 @@ export function checkRegressionTestComments(repoRoot: string): string[] {
     (rel) => /^tests\/[^/]+\/regression\/.+\.(?:test\.tsx?|pw\.ts)$/.test(rel),
     repoRoot,
   );
-  const leadingComment = /^\s*(?:\/\/[ \t]*\S|\/\*[\s*]*[^\s*/])/;
+  const leadingComments = /^(?:\s*(?:\/\/[^\n]*|\/\*[\s\S]*?\*\/))*/;
   return files
-    .filter(
-      (rel) => !leadingComment.test(readFileSync(join(repoRoot, rel), "utf8")),
-    )
+    .filter((rel) => {
+      const content = readFileSync(join(repoRoot, rel), "utf8");
+      return !/\p{L}/u.test(content.match(leadingComments)?.[0] ?? "");
+    })
     .map(
       (rel) =>
         `${rel}: regression tests must start with a comment explaining what broke, why, and what invariant the test protects.`,
@@ -506,6 +533,55 @@ export function checkMarkdownLinks(repoRoot: string): string[] {
   return issues;
 }
 
+const CHECK_COMMAND = "bun --no-env-file scripts/check.ts";
+const STEPS_OUTSIDE_CHECK = new Set([
+  "perf:check",
+  "test:browser",
+  "test:linux",
+]);
+
+/** `bun run check` must stay read-only, isolated from .env, and limited to portable steps that exist. */
+export function checkGateConformance(repoRoot: string): string[] {
+  const { scripts = {} } = JSON.parse(
+    readFileSync(join(repoRoot, "package.json"), "utf8"),
+  ) as { scripts?: Record<string, string> };
+  const issues: string[] = [];
+  if (scripts.check !== CHECK_COMMAND) {
+    issues.push(`package.json: "check" must be "${CHECK_COMMAND}".`);
+  }
+  for (const name of ["check", "lint"]) {
+    if (/--(?:write|fix)\b/.test(scripts[name] ?? "")) {
+      issues.push(
+        `package.json: "${name}" must be read-only; put fixes in "format".`,
+      );
+    }
+  }
+
+  const gate = stripComments(
+    readFileSync(join(repoRoot, "scripts/check.ts"), "utf8"),
+  );
+  const stepList = gate.match(/\bSTEPS\s*=\s*\[([^\]]*)\]/)?.[1] ?? "";
+  const steps = [...stepList.matchAll(/["']([^"']+)["']/g)].map(
+    (match) => match[1]!,
+  );
+  if (steps.length === 0) {
+    issues.push("scripts/check.ts: no steps found in the STEPS array.");
+  }
+  for (const step of steps) {
+    if (!scripts[step]) {
+      issues.push(
+        `scripts/check.ts: step "${step}" is not defined in package.json.`,
+      );
+    }
+    if (STEPS_OUTSIDE_CHECK.has(step)) {
+      issues.push(
+        `scripts/check.ts: "${step}" must stay out of the portable gate and run as its own command.`,
+      );
+    }
+  }
+  return issues;
+}
+
 export function runConventionChecks(
   repoRoot = DEFAULT_ROOT,
   options: { includePlaywright?: boolean; includeIosIcons?: boolean } = {},
@@ -517,12 +593,14 @@ export function runConventionChecks(
     ...checkUiTypesReexports(repoRoot),
     ...checkGenericUiPrimitives(repoRoot),
     ...checkBrowserTestConventions(repoRoot),
+    ...checkTestFilePlacement(repoRoot),
     ...checkRegressionTestComments(repoRoot),
     ...checkTestDeterminism(repoRoot),
     ...(includePlaywright ? checkPlaywrightProjectCoverage(repoRoot) : []),
     ...(includeIosIcons ? checkIosIcons(repoRoot) : []),
     ...checkProtoServicesRegistered(repoRoot),
     ...checkMarkdownLinks(repoRoot),
+    ...checkGateConformance(repoRoot),
   ];
 }
 

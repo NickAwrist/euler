@@ -10,7 +10,7 @@
     "dev:ui": "vite",
     "build": "vite build",
     "start": "bun run src/server.ts",
-    "check": "bun scripts/check.ts",
+    "check": "bun --no-env-file scripts/check.ts",
     "typecheck": "tsc --noEmit",
     "lint": "biome check --error-on-warnings .",
     "format": "biome check --write .",
