@@ -1,10 +1,6 @@
 version: v2
 modules:
   - path: proto
-  - path: vendor/texel/proto
-    lint:
-      ignore:
-        - vendor/texel/proto
 deps:
   - buf.build/bufbuild/protovalidate
 lint:
