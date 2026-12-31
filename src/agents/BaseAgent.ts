@@ -30,6 +30,8 @@ export class BaseAgent {
   TOOL_MAP: Record<string, BaseTool>;
 
   beforeModelCall?: () => Promise<boolean>;
+  /** Waits until the model may use the GPU. */
+  reserveGpu?: (ctx: RunContext, turnIndex: number) => Promise<void>;
   checkpoint?: () => void;
   hasPendingInput?: () => boolean;
 
@@ -166,6 +168,8 @@ export class BaseAgent {
       if (signal?.aborted) break;
 
       if ((await this.beforeModelCall?.()) === false) return fullContent;
+      if (signal?.aborted) break;
+      await this.reserveGpu?.(ctx, turnIndex);
       if (signal?.aborted) break;
 
       const llmStep = ctx.beginStep({ kind: "llm_call", turnIndex });

@@ -1,0 +1,12 @@
+# TypeScript only: the server is Texel's client, the iPhone app never is.
+version: v2
+clean: true
+inputs:
+  - directory: vendor/texel/proto
+plugins:
+  - local: protoc-gen-es
+    out: src/texel/gen
+    include_imports: true
+    opt:
+      - target=ts
+      - import_extension=none

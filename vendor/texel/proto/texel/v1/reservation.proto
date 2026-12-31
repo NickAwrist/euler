@@ -1,0 +1,130 @@
+syntax = "proto3";
+
+package texel.v1;
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+
+// Decides which app may use the GPU. It never runs a model itself.
+//
+// Call Acquire and wait for Granted. Then use the model as often as needed,
+// calling Renew until done, and call Release. A released model stays loaded
+// until a waiting request needs its memory.
+//
+// Hold one reservation for a whole request, tool calls included. An app that is
+// called by another app and gets Queued should tell its caller so and return.
+// If it makes the caller wait, and the caller holds the reservation in the way,
+// neither can finish.
+service ReservationService {
+  // Joins the queue. Sends Granted at once if the GPU has room. Otherwise it
+  // sends Queued, repeats it every few seconds, and sends Granted when it is
+  // this request's turn. Closing the stream before Granted leaves the queue.
+  // A workload too large for the GPU is granted once it can have all of it.
+  // Fails with UNAVAILABLE if the GPU cannot be read.
+  rpc Acquire(AcquireRequest) returns (stream AcquireResponse);
+  // Pushes back the expiry. Fails with NOT_FOUND if the reservation is gone,
+  // and then the app must stop and acquire again.
+  rpc Renew(RenewRequest) returns (RenewResponse);
+  // Ends the reservation. Releasing one that is already gone succeeds.
+  rpc Release(ReleaseRequest) returns (ReleaseResponse);
+  // What is reserved, waiting and loaded.
+  rpc GetStatus(GetStatusRequest) returns (GetStatusResponse);
+}
+
+// What will run. Equal workloads share one measured VRAM peak.
+message Workload {
+  oneof kind {
+    OllamaModel ollama = 1;
+    ComfyJob comfy = 2;
+  }
+}
+
+message OllamaModel {
+  // As Ollama names it, such as "qwen3.6:35b-a3b".
+  string model = 1;
+  // The num_ctx the app will send. It changes how much memory the model needs.
+  uint32 context_tokens = 2;
+}
+
+message ComfyJob {
+  // The app's own name for this workflow and the settings that change its
+  // memory use, such as "wan22-i2v-720p-81f".
+  string name = 1;
+}
+
+message AcquireRequest {
+  // The app asking, such as "euler". Shown to others in the queue.
+  string client = 1;
+  Workload workload = 2;
+  // The app's guess, used until a run has been measured. Without either, a
+  // ComfyJob waits until it can have the whole GPU.
+  optional uint64 estimated_vram_bytes = 3;
+}
+
+message AcquireResponse {
+  oneof event {
+    Queued queued = 1;
+    Granted granted = 2;
+  }
+}
+
+message Queued {
+  // 1 is next.
+  uint32 position = 1;
+  // The reservations in the way. Empty if the wait is only for idle models to
+  // unload, or for work that did not ask.
+  repeated Reservation blocked_by = 2;
+}
+
+message Granted {
+  Reservation reservation = 1;
+  // How often to call Renew.
+  google.protobuf.Duration renew_interval = 2;
+}
+
+message Reservation {
+  string id = 1;
+  string client = 2;
+  Workload workload = 3;
+  uint64 vram_bytes = 4;
+  google.protobuf.Timestamp granted_at = 5;
+  google.protobuf.Timestamp expires_at = 6;
+}
+
+message RenewRequest {
+  string reservation_id = 1;
+}
+
+message RenewResponse {
+  google.protobuf.Timestamp expires_at = 1;
+}
+
+message ReleaseRequest {
+  string reservation_id = 1;
+}
+
+message ReleaseResponse {}
+
+message GetStatusRequest {}
+
+message GetStatusResponse {
+  uint64 vram_total_bytes = 1;
+  // Measured on the GPU, so it includes apps that never asked.
+  uint64 vram_used_bytes = 2;
+  repeated Reservation reservations = 3;
+  // In queue order.
+  repeated WaitingRequest waiting = 4;
+  // Loaded but unreserved, so it can be unloaded when a request needs room.
+  repeated IdleWorkload idle = 5;
+}
+
+message WaitingRequest {
+  string client = 1;
+  Workload workload = 2;
+  google.protobuf.Timestamp queued_at = 3;
+}
+
+message IdleWorkload {
+  Workload workload = 1;
+  uint64 vram_bytes = 2;
+}

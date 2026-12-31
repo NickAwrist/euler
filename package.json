@@ -17,7 +17,7 @@
     "test:browser": "bunx playwright test",
     "test:all": "bun run test && bun run test:linux && bun run test:browser",
     "perf:check": "node scripts/performance/check.mjs",
-    "proto": "PATH=\"$PWD/node_modules/.bin:$PATH\" buf generate",
+    "proto": "PATH=\"$PWD/node_modules/.bin:$PATH\"; buf generate && buf generate --template buf.gen.texel.yaml",
     "ios:icons": "bun scripts/ios-icons.ts",
     "ios:project": "bun scripts/ios-project.ts"
   },

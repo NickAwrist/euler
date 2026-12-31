@@ -56,6 +56,7 @@ export const envConfig = {
     DEFAULT_FRONTEND_PORT,
   ),
   publicUrl: getFirstEnv(["EULER_PUBLIC_URL"]),
+  texelUrl: getFirstEnv(["EULER_TEXEL_URL"]),
   ollamaHost: getFirstEnv(["EULER_OLLAMA_HOST", "OLLAMA_HOST"]),
   jinaApiKey: getFirstEnv(["JINA_API_KEY", "EULER_JINA_API_KEY"]),
   serveFrontend: getBoolean(["EULER_SERVE_FRONTEND"], true),

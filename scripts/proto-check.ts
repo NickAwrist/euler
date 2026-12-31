@@ -12,6 +12,7 @@ import { join, resolve } from "node:path";
 const ROOT = resolve(import.meta.dir, "..");
 const GENERATED_DIRECTORIES = [
   "src/gen",
+  "src/texel/gen",
   "ios/EulerAPI/Sources/EulerAPI/Generated",
 ];
 const BASE_REF = process.env.PROTO_BASE_REF ?? "origin/main";
@@ -59,6 +60,7 @@ try {
 
   const fresh = join(workspace, "fresh");
   buf(["generate", "--output", fresh]);
+  buf(["generate", "--template", "buf.gen.texel.yaml", "--output", fresh]);
   const stale = GENERATED_DIRECTORIES.filter((directory) => {
     if (!existsSync(join(fresh, directory))) return true;
     try {
