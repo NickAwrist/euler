@@ -24,6 +24,8 @@ export function getLiveStepMeta(
     };
   }
 
+  if (step.label) return { label: step.label, detail: null };
+
   const toolName = step.toolName ? startCase(step.toolName) : null;
   if (step.kind === Step_Kind.TOOL_CALL) {
     return {

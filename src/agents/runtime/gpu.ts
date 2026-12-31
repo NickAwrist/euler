@@ -6,6 +6,7 @@ import { resolveModelSelection } from "../../llm";
 import { ollamaContextTokens } from "../../llm/ollamaProvider";
 import { type GpuHold, GpuReservations } from "../../texel/GpuReservations";
 import { ReservationService } from "../../texel/gen/texel/v1/reservation_pb";
+import { gpuWaitLabel } from "../../texel/waitLabel";
 
 /** Absent unless Texel is configured. */
 export const gpuReservations = envConfig.texelUrl
@@ -35,12 +36,15 @@ export async function waitForGpu(
   }
   let step: Step | undefined;
   await hold.use(model, ollamaContextTokens(), signal, ({ blockedBy }) => {
-    step ??= ctx.beginStep({
-      kind: "tool_call",
-      turnIndex,
-      toolName: "wait_for_gpu",
-      args: blockedBy.length ? { blocked_by: blockedBy } : {},
-    });
+    const label = gpuWaitLabel(blockedBy);
+    if (step) ctx.relabelStep(step, label);
+    else
+      step = ctx.beginStep({
+        kind: "tool_call",
+        turnIndex,
+        toolName: "wait_for_gpu",
+        label,
+      });
   });
   if (step) ctx.endStep(step, signal.aborted ? "Stopped waiting" : "Ready");
 }

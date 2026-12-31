@@ -202,7 +202,7 @@ private struct TraceStepRow: View {
                 .background(color.opacity(0.13), in: .circle)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
-                    .font(step.kind == .toolCall ? typography.code(size: 14).weight(.semibold) : .body.weight(.semibold))
+                    .font(step.kind == .toolCall && !step.hasLabel ? typography.code(size: 14).weight(.semibold) : .body.weight(.semibold))
                     .foregroundStyle(palette.foreground)
                     .lineLimit(expanded ? nil : 2)
                 if step.kind == .llmCall, step.hasAgentName { Text(step.agentName) }
@@ -263,7 +263,7 @@ private struct TraceStepRow: View {
 
     private var title: String {
         switch step.kind {
-        case .toolCall: step.toolName
+        case .toolCall: step.hasLabel ? step.label : step.toolName
         case .llmCall: "Model call"
         case .error: "Error"
         default: "Step"

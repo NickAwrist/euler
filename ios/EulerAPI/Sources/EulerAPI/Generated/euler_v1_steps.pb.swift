@@ -139,6 +139,16 @@ public nonisolated struct Euler_V1_Step: @unchecked Sendable {
   /// Clears the value of `agentName`. Subsequent reads from it will return its default value.
   public mutating func clearAgentName() {_uniqueStorage()._agentName = nil}
 
+  /// What the step is doing, shown in place of the tool's name.
+  public var label: String {
+    get {_storage._label ?? String()}
+    set {_uniqueStorage()._label = newValue}
+  }
+  /// Returns true if `label` has been explicitly set.
+  public var hasLabel: Bool {_storage._label != nil}
+  /// Clears the value of `label`. Subsequent reads from it will return its default value.
+  public mutating func clearLabel() {_uniqueStorage()._label = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public nonisolated enum Kind: SwiftProtobuf.Enum, Swift.CaseIterable {
@@ -390,7 +400,7 @@ fileprivate nonisolated let _protobuf_package = "euler.v1"
 
 nonisolated extension Euler_V1_Step: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Step"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}kind\0\u{1}status\0\u{3}turn_index\0\u{3}tool_name\0\u{3}tool_icons\0\u{3}job_id\0\u{1}args\0\u{1}result\0\u{1}thinking\0\u{1}metrics\0\u{1}error\0\u{3}started_at\0\u{3}ended_at\0\u{3}agent_name\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}kind\0\u{1}status\0\u{3}turn_index\0\u{3}tool_name\0\u{3}tool_icons\0\u{3}job_id\0\u{1}args\0\u{1}result\0\u{1}thinking\0\u{1}metrics\0\u{1}error\0\u{3}started_at\0\u{3}ended_at\0\u{3}agent_name\0\u{1}label\0")
 
   fileprivate class _StorageClass {
     var _kind: Euler_V1_Step.Kind = .unspecified
@@ -407,6 +417,7 @@ nonisolated extension Euler_V1_Step: SwiftProtobuf.Message, SwiftProtobuf._Messa
     var _startedAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
     var _endedAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
     var _agentName: String? = nil
+    var _label: String? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -431,6 +442,7 @@ nonisolated extension Euler_V1_Step: SwiftProtobuf.Message, SwiftProtobuf._Messa
       _startedAt = source._startedAt
       _endedAt = source._endedAt
       _agentName = source._agentName
+      _label = source._label
     }
   }
 
@@ -463,6 +475,7 @@ nonisolated extension Euler_V1_Step: SwiftProtobuf.Message, SwiftProtobuf._Messa
         case 12: try { try decoder.decodeSingularMessageField(value: &_storage._startedAt) }()
         case 13: try { try decoder.decodeSingularMessageField(value: &_storage._endedAt) }()
         case 14: try { try decoder.decodeSingularStringField(value: &_storage._agentName) }()
+        case 15: try { try decoder.decodeSingularStringField(value: &_storage._label) }()
         default: break
         }
       }
@@ -517,6 +530,9 @@ nonisolated extension Euler_V1_Step: SwiftProtobuf.Message, SwiftProtobuf._Messa
       try { if let v = _storage._agentName {
         try visitor.visitSingularStringField(value: v, fieldNumber: 14)
       } }()
+      try { if let v = _storage._label {
+        try visitor.visitSingularStringField(value: v, fieldNumber: 15)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -540,6 +556,7 @@ nonisolated extension Euler_V1_Step: SwiftProtobuf.Message, SwiftProtobuf._Messa
         if _storage._startedAt != rhs_storage._startedAt {return false}
         if _storage._endedAt != rhs_storage._endedAt {return false}
         if _storage._agentName != rhs_storage._agentName {return false}
+        if _storage._label != rhs_storage._label {return false}
         return true
       }
       if !storagesAreEqual {return false}

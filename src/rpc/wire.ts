@@ -235,6 +235,7 @@ export function step(value: unknown): Step {
     status: stepStatuses.toProto(s.status),
     turnIndex: optionalNumber(s.turnIndex) ?? 0,
     toolName: optionalString(s.toolName),
+    label: optionalString(s.label),
     toolIcons: Array.isArray(s.toolIcons)
       ? (s.toolIcons as DomainDisplayIcon[]).map(icon)
       : [],
@@ -276,6 +277,7 @@ export function fromStep(value: Step): Record<string, unknown> {
       ? { endedAt: new Date(timestampMs(value.endedAt)).toISOString() }
       : {}),
     ...(value.toolName === undefined ? {} : { toolName: value.toolName }),
+    ...(value.label === undefined ? {} : { label: value.label }),
     ...(value.toolIcons.length
       ? { toolIcons: value.toolIcons.map(fromIcon) }
       : {}),
