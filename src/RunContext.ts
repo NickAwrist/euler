@@ -35,6 +35,8 @@ export type Step = {
   status: StepStatus;
   turnIndex: number;
   toolName?: string;
+  /** Shown in place of the tool's name. */
+  label?: string;
   toolIcons?: readonly DisplayIcon[];
   jobId?: string;
   args?: Record<string, unknown>;
@@ -105,6 +107,7 @@ export class RunContext {
     kind: Step["kind"];
     turnIndex: number;
     toolName?: string;
+    label?: string;
     toolIcons?: readonly DisplayIcon[];
     args?: Record<string, unknown>;
   }): Step {
@@ -113,6 +116,7 @@ export class RunContext {
       status: "running",
       turnIndex: init.turnIndex,
       toolName: init.toolName,
+      label: init.label,
       ...(init.toolIcons?.length ? { toolIcons: init.toolIcons } : {}),
       args: init.args,
       startedAt: new Date().toISOString(),
@@ -202,6 +206,7 @@ export class RunContext {
     };
     if (step.endedAt) out.endedAt = step.endedAt;
     if (step.toolName) out.toolName = step.toolName;
+    if (step.label) out.label = step.label;
     if (step.toolIcons?.length) out.toolIcons = step.toolIcons;
     if (step.jobId) out.jobId = step.jobId;
     if (step.args) out.args = step.args;

@@ -188,7 +188,7 @@ private struct StreamingStatus: View {
 
     private var label: String {
         if let running = steps.last(where: { $0.status == .running }), running.kind == .toolCall {
-            return "Running \(running.toolName)"
+            return running.hasLabel ? running.label : "Running \(running.toolName)"
         }
         switch phase {
         case .tool: return "Running a tool"

@@ -27,6 +27,7 @@ import {
 } from "../../workspaces/WorkspaceService";
 import { agentManager, buildServerRunPromptContext } from "../agentManager";
 import { inboxModelContent, pendingSummary } from "./agentContext";
+import { gpuReservations, waitForGpu } from "./gpu";
 import { changedWorkspaceFiles } from "./workspaceOutputs";
 
 export interface ActivationHost {
@@ -109,6 +110,7 @@ export async function runActivation(
   let segmentStart = 0;
   const summarySince = agent.lastSummaryAt;
   let ctx: RunContext | undefined;
+  const gpu = gpuReservations?.hold(agent.sessionId);
   let featureTools: FeatureTools | undefined;
   let changedFiles: WorkspaceFileAttachment[] = [];
   let attachmentStart = 0;
@@ -331,6 +333,9 @@ export async function runActivation(
         throw error;
       }
     };
+    if (gpu)
+      model.reserveGpu = (context, turnIndex) =>
+        waitForGpu(gpu, model.model, signal, context, turnIndex);
     const result = await model.run("", ctx);
     host.store.saveHistory(agent, model.history);
     if (workspace)
@@ -396,6 +401,7 @@ export async function runActivation(
       });
     }
   } finally {
+    gpu?.release();
     logEvent(
       outcome === "error" ? "warn" : "info",
       "activation.finished",

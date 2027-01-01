@@ -113,10 +113,12 @@ const CONTEXT_WINDOW_TOKENS: Record<OllamaContextWindow, number> = {
 
 /** Tokens a chat can hold: the window Ollama loads, capped by the model's own. */
 export function ollamaContextLimit(modelMaximum = Number.POSITIVE_INFINITY) {
-  return Math.min(
-    CONTEXT_WINDOW_TOKENS[getOllamaContextWindow()],
-    modelMaximum,
-  );
+  return Math.min(ollamaContextTokens(), modelMaximum);
+}
+
+/** The context Ollama is asked to load a model with. */
+export function ollamaContextTokens(): number {
+  return CONTEXT_WINDOW_TOKENS[getOllamaContextWindow()];
 }
 
 export async function streamOllamaChat(
@@ -128,7 +130,7 @@ export async function streamOllamaChat(
     tools: request.tools,
     stream: true,
     think: ollamaThink(request.reasoningEffort),
-    options: { num_ctx: CONTEXT_WINDOW_TOKENS[getOllamaContextWindow()] },
+    options: { num_ctx: ollamaContextTokens() },
   });
 
   return {

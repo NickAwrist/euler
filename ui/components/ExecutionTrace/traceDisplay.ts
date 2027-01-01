@@ -3,6 +3,7 @@ import { toMillis } from "../../lib/timestamps";
 import type { Step } from "../../types";
 
 export function traceStepLabel(step: Step): string {
+  if (step.label) return step.label;
   switch (step.kind) {
     case Step_Kind.LLM_CALL:
       return "Model call";

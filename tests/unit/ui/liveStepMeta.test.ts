@@ -28,4 +28,17 @@ describe("live step metadata", () => {
     ).toEqual({ label: "Agent", detail: "Subagent" });
     expect(getLiveStepMeta(llmStep, 3, "", "").detail).toBeNull();
   });
+
+  test("shows a step's own label instead of its tool name", () => {
+    const wait = create(StepSchema, {
+      kind: Step_Kind.TOOL_CALL,
+      status: Step_Status.RUNNING,
+      toolName: "wait_for_gpu",
+      label: "Waiting for the GPU",
+    });
+    expect(getLiveStepMeta(wait, 1, "", "")).toEqual({
+      label: "Waiting for the GPU",
+      detail: null,
+    });
+  });
 });

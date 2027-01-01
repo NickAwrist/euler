@@ -38,6 +38,8 @@ message Step {
   optional google.protobuf.Timestamp ended_at = 13;
   // The agent that ran the step.
   optional string agent_name = 14;
+  // What the step is doing, shown in place of the tool's name.
+  optional string label = 15;
 }
 
 message LlmMetrics {
