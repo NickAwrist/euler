@@ -126,13 +126,6 @@ export class RunContext {
     return step;
   }
 
-  /** Change what a running step shows. Fires onChange if it differs. */
-  relabelStep(step: Step, label: string): void {
-    if (step.status !== "running" || step.label === label) return;
-    step.label = label;
-    this._onChange?.(this, step);
-  }
-
   /** End the given running step with a result. Fires onChange. */
   endStep(
     step: Step,

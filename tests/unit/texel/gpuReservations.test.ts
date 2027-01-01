@@ -5,10 +5,7 @@ import {
   createClient,
   createRouterTransport,
 } from "@connectrpc/connect";
-import {
-  GpuReservations,
-  type GpuWait,
-} from "../../../src/texel/GpuReservations";
+import { GpuReservations } from "../../../src/texel/GpuReservations";
 import { ReservationService } from "../../../src/texel/gen/texel/v1/reservation_pb";
 import { type Gate, gate } from "../../support/gate";
 
@@ -93,17 +90,17 @@ test("other chats and other models reserve separately", async () => {
   expect(texel.released).toEqual(["r1"]);
 });
 
-test("waits for its turn and says who is in the way", async () => {
+test("waits for its turn and says so", async () => {
   const turn = gate();
   const texel = fakeTexel(turn);
-  const waits: GpuWait[] = [];
+  let waits = 0;
   const ready = texel.reservations
     .hold("chat")
-    .use("qwen", 8192, NEVER, (wait) => waits.push(wait));
+    .use("qwen", 8192, NEVER, () => waits++);
   await turn.reached;
   turn.open();
   await ready;
-  expect(waits).toEqual([{ position: 1, blockedBy: ["frame"] }]);
+  expect(waits).toBe(1);
 });
 
 test("stopping a waiting chat leaves the queue", async () => {

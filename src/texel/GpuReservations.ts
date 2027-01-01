@@ -1,12 +1,10 @@
 import { type Client, Code, ConnectError } from "@connectrpc/connect";
 import { logEvent } from "../observability/logger";
-import type { Queued, ReservationService } from "./gen/texel/v1/reservation_pb";
+import type { ReservationService } from "./gen/texel/v1/reservation_pb";
 
 export type TexelClient = Client<typeof ReservationService>;
 
-export type GpuWait = { position: number; blockedBy: string[] };
-
-type Listener = (wait: GpuWait) => void;
+type Listener = () => void;
 
 const DEFAULT_RENEW_MS = 10_000;
 
@@ -22,7 +20,7 @@ class Reservation {
   lost = false;
   #id: string | undefined;
   #renewal: ReturnType<typeof setInterval> | undefined;
-  #wait: GpuWait | undefined;
+  #queued = false;
 
   constructor(
     private readonly client: TexelClient,
@@ -32,10 +30,10 @@ class Reservation {
     this.settled = this.#acquire(model, contextTokens);
   }
 
-  /** Reports the current place in the queue and every later one. */
+  /** Calls back if this is queued, now or later. */
   listen(listener: Listener): () => void {
     this.#listeners.add(listener);
-    if (this.#wait) listener(this.#wait);
+    if (this.#queued) listener();
     return () => this.#listeners.delete(listener);
   }
 
@@ -51,11 +49,14 @@ class Reservation {
         { signal: this.#abort.signal },
       );
       for await (const { event } of events) {
-        if (event.case === "queued") this.#queued(event.value);
+        if (event.case === "queued") {
+          this.#queued = true;
+          for (const listener of this.#listeners) listener();
+        }
         if (event.case !== "granted") continue;
         const id = event.value.reservation?.id;
         if (!id) throw new Error("Texel granted no reservation");
-        this.#wait = undefined;
+        this.#queued = false;
         this.#id = id;
         const seconds = Number(event.value.renewInterval?.seconds ?? 0);
         this.#renewal = setInterval(
@@ -70,11 +71,6 @@ class Reservation {
       if (!this.#abort.signal.aborted)
         logEvent("warn", "gpu.reservation_failed", { model }, error);
     }
-  }
-
-  #queued({ position, blockedBy }: Queued): void {
-    this.#wait = { position, blockedBy: blockedBy.map((r) => r.client) };
-    for (const listener of this.#listeners) listener(this.#wait);
   }
 
   async #renew(id: string): Promise<void> {
